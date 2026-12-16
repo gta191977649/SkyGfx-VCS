@@ -3,8 +3,8 @@
 | PS2 style | Trails OFF | Trails ON |
 | :--- | :---: | :---: |
 | **21:00** | ![Dusk with Trails off](screenshots/2100-off.png) | ![Dusk with Trails on](screenshots/2100-on.png) |
-| **06:00** | ![Sunrise with Trails off](screenshots/0600-off.png) | ![Sunrise with Trails on](screenshots/0600-on.png) |
-| **19:00** | ![Evening with Trails off](screenshots/1900-off.png) | ![Evening with Trails on](screenshots/1900-on.png) |
+| **06:00** | ![Sunrise (weather ID 0) with Trails off](screenshots/0600-off.png) | ![Sunrise (weather ID 0) with Trails on](screenshots/0600-on.png) |
+| **19:30** | ![Orange sunset with Trails off](screenshots/1930-off.png) | ![Orange sunset with Trails on](screenshots/1930-on.png) |
 
 ## How to install
 
