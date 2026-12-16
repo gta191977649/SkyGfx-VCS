@@ -1,14 +1,17 @@
 SkyGfx 0.5 for GTA Vice City Stories 20th Anniversary Edition
 Windows x64 | Direct3D 9 | Unofficial graphics patch
+Author: nurupo
+Contact: episodes27@gmail.com
 
 This patch adds PS2-style radiosity, colour filtering, trails and a sun
 size correction. The Graphics Setup menu includes Trails and Windowed Mode
 in 11 languages, with English as the fallback.
 
-INSTALL
+How to install
 
 1. Close the game. Open the folder containing gta_vcs.exe.
-2. Copy the scripts folder there. Back up your SkyGfx.ini if upgrading.
+2. Copy the scripts folder there. If upgrading from v0.4, replace only
+   scripts\SkyGfx.asi to keep your existing configuration.
 3. If you already use a compatible x64 ASI loader, skip dinput8.dll.
    Otherwise copy the included dinput8.dll next to gta_vcs.exe.
    Keep any existing dinput8.dll until you know which loader it belongs to.

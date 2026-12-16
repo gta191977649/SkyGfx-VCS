@@ -14,7 +14,7 @@ Only the x64 build with this SHA-256 is supported. On other builds the plugin lo
 E57637D0914479B396B4B8F1F67ED905DA516C89A8FBC63409709556F95B8318
 ```
 
-Check the hash with `Get-FileHash .\gta_vcs.exe` in PowerShell. See [the installation guide](packaging/SkyGfx-README.txt) for troubleshooting and removal.
+Check the hash with `Get-FileHash .\gta_vcs.exe` in PowerShell. See [the installation guide](packaging/readme.txt) for troubleshooting and removal.
 
 ## How the styles differ
 

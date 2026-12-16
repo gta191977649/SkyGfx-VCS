@@ -10,7 +10,7 @@ $files = [ordered]@{
     'scripts/SkyGfx.asi' = "$PSScriptRoot\dist\SkyGfx.asi"
     'scripts/SkyGfx.ini' = "$PSScriptRoot\SkyGfx.ini"
     'dinput8.dll' = $Loader
-    'SkyGfx-README.txt' = "$PSScriptRoot\packaging\SkyGfx-README.txt"
+    'readme.txt' = "$PSScriptRoot\packaging\readme.txt"
     'Ultimate-ASI-Loader-LICENSE.txt' = "$PSScriptRoot\packaging\Ultimate-ASI-Loader-LICENSE.txt"
 }
 foreach ($file in $files.Values) {
