@@ -3,7 +3,7 @@
 | PS2 style | Trails OFF | Trails ON |
 | :--- | :---: | :---: |
 | **21:00** | ![Dusk with Trails off](screenshots/2100-off.png) | ![Dusk with Trails on](screenshots/2100-on.png) |
-| **06:00** | ![Golden sunlight through roadside palms (weather ID 4) with Trails off](screenshots/0600-off.png) | ![Golden sunlight through roadside palms (weather ID 4) with Trails on](screenshots/0600-on.png) |
+| **06:00**<br>Weather ID 4 | ![Golden sunlight through seaside palms with Trails off](screenshots/0600-coast-id4-off.png) | ![Golden sunlight through seaside palms with Trails on](screenshots/0600-coast-id4-on.png) |
 | **22:15** | ![Orange sky (weather ID 4) with Trails off](screenshots/2215-off.png) | ![Orange sky (weather ID 4) with Trails on](screenshots/2215-on.png) |
 
 ## How to install
