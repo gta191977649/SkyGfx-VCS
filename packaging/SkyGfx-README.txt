@@ -1,4 +1,4 @@
-SkyGfx 0.4 for GTA Vice City Stories 20th Anniversary Edition
+SkyGfx 0.5 for GTA Vice City Stories 20th Anniversary Edition
 Windows x64 | Direct3D 9 | Unofficial graphics patch
 
 This patch adds PS2-style radiosity, colour filtering, trails and a sun
@@ -12,8 +12,8 @@ INSTALL
 3. If you already use a compatible x64 ASI loader, skip dinput8.dll.
    Otherwise copy the included dinput8.dll next to gta_vcs.exe.
    Keep any existing dinput8.dll until you know which loader it belongs to.
-4. Open Options > Graphics Setup, select PS2 visual style and turn on
-   Trails below Motion Blur.
+4. Open Options > Graphics Setup and turn on Trails below Motion Blur.
+   Choose any Visual Style. Trails and Visual Style are independent.
 
 Expected layout
 
@@ -24,10 +24,14 @@ Expected layout
 
 CONTROLS
 
-Use Trails in the menu or press F9 during PS2 gameplay to toggle the
-patch. The setting is saved as Enabled in scripts\SkyGfx.ini. Turning
-Trails on in the menu selects PS2 visual style. Turning it off keeps
-the current visual style. PSP and PC styles use the game's own effects.
+Use Trails in the menu or press F9 during gameplay to toggle the patch.
+The setting is saved as Enabled in scripts\SkyGfx.ini. Switching styles
+preserves Trails. Turning Trails on or off preserves your visual style.
+
+PS2 uses custom radiosity and colour filtering. PSP and PC retain their
+native colours and add a two-pixel smear and frame blending. Native
+Motion Blur takes priority over frame blending. Sun size correction
+applies to all three styles.
 
 The INI entry Trails controls smear and history within the enabled patch.
 History=0 removes previous-frame ghosting. Windowed=2 follows the saved

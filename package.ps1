@@ -16,7 +16,7 @@ $files = [ordered]@{
 foreach ($file in $files.Values) {
     if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing file $file" }
 }
-$path = "$PSScriptRoot\dist\SkyGfx-VCS-20th-v0.4-x64.zip"
+$path = "$PSScriptRoot\dist\SkyGfx-VCS-20th-v0.5-x64.zip"
 $zip = [IO.Compression.ZipFile]::Open($path, 'Create')
 try {
     foreach ($item in $files.GetEnumerator()) {

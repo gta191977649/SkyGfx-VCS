@@ -53,6 +53,7 @@ struct CPostEffects {
     UINT width=0,height=0;
     D3DFORMAT format=D3DFMT_UNKNOWN;
     int current=0;
+    int lastStyle=-1;
     ULONGLONG last=0;
     bool ready=false;
     void Close() {
@@ -90,7 +91,7 @@ struct CPostEffects {
             && SUCCEEDED(device->SetPixelShader(shaders[pass]))
             && SUCCEEDED(device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,vertices,sizeof(Vertex)));
     }
-    bool Render(Device* d) {
+    bool Render(Device* d,int style) {
         SavedState saved(d);
         D3DSURFACE_DESC desc{};
         if(!saved.Save() || FAILED(saved.target->GetDesc(&desc)) || !Open(d,desc)) return false;
@@ -112,18 +113,23 @@ struct CPostEffects {
             d->SetSamplerState(i,D3DSAMP_SRGBTEXTURE,FALSE);
         }
         const auto now=GetTickCount64();
-        const int limit=std::clamp(Read<int>(0x252e510),0,255);
-        const int strength=std::clamp(Read<int>(0x252e50c),0,255);
-        float alpha=Read<float>(0x252e564), offset=Read<float>(0x252e568);
+        // Only the PS2 branch replaces the native colour and radiosity passes.
+        // Other styles already rendered their own colours. The PSP timecycle
+        // lacks the extra blur columns, so use a fixed two-pixel overlay.
+        const bool replacePasses=style==1;
+        const int limit=replacePasses ? std::clamp(Read<int>(0x252e510),0,255) : 0;
+        const int strength=replacePasses ? std::clamp(Read<int>(0x252e50c),0,255) : 0;
+        float alpha=replacePasses ? Read<float>(0x252e564) : 40.f;
+        float offset=replacePasses ? Read<float>(0x252e568) : 2.f;
         if(!(alpha>=0 && alpha<=255 && offset>=0 && offset<=32)) return false;
         float weight=bloom ? strength*(8.f/255)*intensity : 0;
         // Let the game's existing motion blur handle history when explicitly enabled.
-        const bool useHistory=trails && !Read<BYTE>(0x1bf1021) && last && now-last<180;
+        const bool useHistory=trails && lastStyle==style && !Read<BYTE>(0x1bf1021) && last && now-last<180;
         float age=std::clamp(float(now-last)*.03f,0.35f,3.f);
         float mix=useHistory ? std::pow(history,age) : 0;
         float constants[12]={float(limit/2)/255,weight,trails ? floorf(floorf(alpha)*.8f)/255 : 0,mix,
                              0,0,0,0,floorf(offset)/width,floorf(offset)/height,0,0};
-        if(colour) for(int i=0;i<3;i++)
+        if(replacePasses && colour) for(int i=0;i<3;i++)
             constants[4+i]=floorf(std::clamp(Read<float>(0x252e53c+i*4),0.f,255.f))/255;
         if(FAILED(d->SetPixelShaderConstantF(0,constants,3))) return false;
         if(weight>0) {
@@ -136,9 +142,11 @@ struct CPostEffects {
                  useHistory?frames[1-current].tex:scene.tex)) return false;
         if(!Draw(saved.target,width,height,4,frames[current].tex)) return false;
         static unsigned count=0;
+        if(lastStyle!=style || !last) count=0;
+        lastStyle=style;
         ++count;
         if(count==1 || count==60 || count==300 || count==900)
-            Log("Frame %u limit=%d intensity=%d blur=%.2f offset=%.2f sun=%.2f history=%.3f",count,limit,
+            Log("Frame %u style=%d limit=%d intensity=%d blur=%.2f offset=%.2f sun=%.2f history=%.3f",count,style,limit,
                 strength,alpha,offset,Read<float>(0x252e4ec),mix);
         current=1-current;
         last=now;
@@ -212,37 +220,23 @@ struct CMenuEntry {
 static_assert(sizeof(CCFOSelect)==0x38 && offsetof(CCFOSelect,change)==0x28);
 static_assert(sizeof(CMenuEntry)==0x28 && offsetof(CMenuEntry,option)==0x10);
 CCFOSelect* selectTrails=nullptr;
-CCFOSelect* visualStyle=nullptr;
-ChangeFunc changeStyle=nullptr;
 int8_t toggleValue;
-bool preference;
 void SetTrails(bool on,bool save) {
     enabled=on;
     toggleValue=on?1:0;
     if(selectTrails) selectTrails->displayed=selectTrails->saved=toggleValue;
     post.last=0;
     if(save) {
-        preference=on;
         if(!WritePrivateProfileStringW(L"SkyGfx",L"Enabled",on?L"1":L"0",iniPath))
             Log("Could not save Enabled (%lu)",GetLastError());
     }
     Log("TRAILS %s (style %d)",on?"ON":"OFF",Read<int8_t>(0x19b6654));
 }
-void ChangeVisualStyle(int8_t oldValue,int8_t newValue) {
-    changeStyle(oldValue,newValue);
-    SetTrails(newValue==1 && preference,false);
-}
 void ChangeTrails(int8_t,int8_t newValue) {
-    if(newValue && *visualStyle->value!=1) {
-        const auto previous=*visualStyle->value;
-        *visualStyle->value=visualStyle->displayed=visualStyle->saved=1;
-        // Use the game's normal timecycle reload and settings save.
-        changeStyle(previous,1);
-    }
     SetTrails(newValue!=0,true);
 }
 void RegisterGraphicsOptions() {
-    if(visualStyle) return;
+    if(selectTrails) return;
     auto* entries=reinterpret_cast<CMenuEntry*>(game+0xcaa6b0);
     auto& motion=entries[8];
     int count=0;
@@ -255,15 +249,11 @@ void RegisterGraphicsOptions() {
        memcmp(motion.label,"FED_MBL",8) || motion.action!=-2 ||
        count<11 || count>=17 || memcmp(entries[count-2].label,"FET_DEF",8) ||
        memcmp(entries[count-1].label,"FEDS_TB",8) || !motion.option || motion.option->count!=2 ||
-       !entries[7].option || !entries[7].option->change ||
-       entries[7].option->value!=reinterpret_cast<int8_t*>(game+0x19b6654)) {
+       !entries[7].option) {
         Log("Unexpected GRAPHICS SETUP layout. Menu left unchanged.");
         return;
     }
-    visualStyle=entries[7].option;
-    changeStyle=visualStyle->change;
-    visualStyle->change=ChangeVisualStyle;
-    SetTrails(*visualStyle->value==1 && preference,false);
+    SetTrails(enabled,false);
     // Use the same registration API as the game's optional Neo Road Gloss row.
     using Cursor = void(*)(int,int8_t,bool);
     using Add = void(*)(const char*,uint16_t,uint16_t,uint8_t,const char* const*,int8_t,
@@ -309,9 +299,10 @@ bool Render() {
         }
         pressed=down;
     }
-    if(!enabled || GetTickCount64()<retry) return false;
+    const int style=Read<int>(0xcaf9f0);
+    if(!enabled || (style!=1 && !trails) || GetTickCount64()<retry) return false;
     Device* d=Read<Device*>(0x2561368);
-    if(!d || !post.Render(d)) {
+    if(!d || !post.Render(d,style)) {
         post.Close();
         retry=GetTickCount64()+5000;
         Log("Post effects unavailable, returning to native rendering.");
@@ -320,7 +311,7 @@ bool Render() {
     return true;
 }
 float GetSunSize(float size) {
-    if(sun && enabled && Read<int>(0xcaf9f0)==1 && size>=0 && size<=32)
+    if(sun && enabled && size>=0 && size<=32)
         return size*sunScale;
     return std::min(size/10.f,7.f);
 }
@@ -339,7 +330,11 @@ bool Install() {
         // Graphics labels, selected option width and select values.
         {0x60f0da,"488d0dffc1f301e8d2a4d9ff",uintptr_t(GetMenuText)},
         {0x6102a8,"488d0d31b0f301e80493d9ff",uintptr_t(GetMenuText)},
-        {0x610146,"488d0d93b1f301e86694d9ff",uintptr_t(GetMenuText)}
+        {0x610146,"488d0d93b1f301e86694d9ff",uintptr_t(GetMenuText)},
+        // The two other styles finish their native passes here. Both have
+        // the same frame-dirty assignment and motion blur tail as PS2.
+        {0x6c33a5,"c64504010fb60571dc520185c0741f0fb60565dc5201",uintptr_t(Render)},
+        {0x6c34b1,"c64504010fb60565db520185c0741f0fb60559db5201",uintptr_t(Render)}
     };
     for(auto& s:sites) if(!s.Prepare()) {
         Log("Unexpected instructions at +%zx. Patch disabled.",s.rva);
@@ -352,6 +347,14 @@ bool Install() {
     int rel=0xcaf9f5-(0x6c33d8+23);
     memcpy(tail+6,&rel,4);
     memcpy(sites[0].replacement+12,tail,sizeof tail);
+    // Resume at the shared equivalent of the displaced instructions
+    // regardless of whether the optional overlay ran.
+    for(auto& site:sites) {
+        if(site.rva!=0x6c33a5 && site.rva!=0x6c34b1) continue;
+        site.replacement[12]=0xe9;
+        int32_t jump=0x6c342b-int32_t(site.rva+17);
+        memcpy(site.replacement+13,&jump,sizeof jump);
+    }
     for(size_t i=0;i<sizeof sites/sizeof *sites;i++) {
         if(!sites[i].Write(sites[i].replacement)) {
             while(i) { --i; sites[i].Write(sites[i].original); }
@@ -376,7 +379,6 @@ extern "C" __declspec(dllexport) void InitializeASI() {
     wcscpy(logPath+n-4,L".log");
     if(!Supported()) { Log("Unsupported executable. Nothing changed."); return; }
     enabled=Option(L"Enabled",1);
-    preference=enabled;
     key=Option(L"ToggleKey",VK_F9,255);
     bloom=Option(L"Radiosity",1);
     trails=Option(L"Trails",1);
@@ -385,5 +387,5 @@ extern "C" __declspec(dllexport) void InitializeASI() {
     intensity=Option(L"Intensity",100,200)*.01f;
     sunScale=Option(L"SunScale",100,200)*.01f;
     history=Option(L"History",32,128)/255.f;
-    Log("SkyGfx 0.4 x64. PS2 patch %s", Install()?"ready":"disabled");
+    Log("SkyGfx 0.5 x64. Graphics patch %s", Install()?"ready":"disabled");
 }

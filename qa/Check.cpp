@@ -55,19 +55,21 @@ int main(int argc,char** argv) {
     puts("Missing translations and option fallbacks OK");
     std::vector<BYTE> data(0x19b6654+8);
     game=data.data();
-    game[0x19b6654]=1;
-    CCFOSelect style{},trailsEntry{};
-    style.value=reinterpret_cast<int8_t*>(game+0x19b6654);
-    visualStyle=&style;
+    CCFOSelect trailsEntry{};
     selectTrails=&trailsEntry;
     GetFullPathNameW(L"build\\test-toggle.ini",MAX_PATH,iniPath,nullptr);
     GetFullPathNameW(L"build\\test-toggle.log",MAX_PATH,logPath,nullptr);
-    for(int state:{0,1,0,1}){
-        post.last=47;
-        ChangeTrails(1-state,state);
-        assert(!post.last && enabled==state && preference==state && toggleValue==state &&
-               selectTrails->displayed==state && selectTrails->saved==state &&
-               Option(L"Enabled",1-state)==state);
+    for(int style:{0,1,2,0}){
+        game[0x19b6654]=style;
+        memcpy(game+0xcaf9f0,&style,sizeof style);
+        for(int state:{0,1,0,1}){
+            post.last=47;
+            ChangeTrails(1-state,state);
+            assert(!post.last && enabled==state && toggleValue==state &&
+                   selectTrails->displayed==state && selectTrails->saved==state &&
+                   Option(L"Enabled",1-state)==state);
+            assert(game[0x19b6654]==style && Read<int>(0xcaf9f0)==style);
+        }
     }
-    puts("ON/OFF menu state, history reset, INI persistence OK");
+    puts("Independent styles, ON/OFF menu state, history reset, INI persistence OK");
 }
