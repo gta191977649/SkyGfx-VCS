@@ -1,0 +1,389 @@
+#include "Game.h"
+#include <cmath>
+#include <algorithm>
+#include "Shaders.h"
+
+namespace {
+using Device = IDirect3DDevice9;
+using Surface = IDirect3DSurface9;
+using Texture = IDirect3DTexture9;
+using Shader = IDirect3DPixelShader9;
+wchar_t iniPath[MAX_PATH];
+bool enabled, sun, bloom, trails, colour;
+int key;
+float sunScale, intensity, history;
+int Option(const wchar_t* name,int fallback,int max=1) {
+    return std::clamp(int(GetPrivateProfileIntW(L"SkyGfx",name,fallback,iniPath)),0,max);
+}
+struct Raster {
+    Texture* tex=nullptr;
+    Surface* surface=nullptr;
+    bool Create(Device* dev, UINT w, UINT h, D3DFORMAT format) {
+        return SUCCEEDED(dev->CreateTexture(w,h,1,D3DUSAGE_RENDERTARGET,format,D3DPOOL_DEFAULT,&tex,nullptr))
+            && SUCCEEDED(tex->GetSurfaceLevel(0,&surface));
+    }
+    void Close() { Release(surface); Release(tex); }
+};
+struct SavedState {
+    Device* dev;
+    IDirect3DStateBlock9* state=nullptr;
+    Surface *target=nullptr, *depth=nullptr;
+    D3DVIEWPORT9 viewport{};
+    explicit SavedState(Device* d):dev(d){}
+    bool Save() {
+        if (FAILED(dev->GetRenderTarget(0,&target)) || FAILED(dev->GetViewport(&viewport))) return false;
+        HRESULT hr=dev->GetDepthStencilSurface(&depth);
+        if (FAILED(hr) && hr!=D3DERR_NOTFOUND) return false;
+        return SUCCEEDED(dev->CreateStateBlock(D3DSBT_ALL,&state));
+    }
+    ~SavedState() {
+        if(state) {
+            dev->SetRenderTarget(0,target);
+            dev->SetDepthStencilSurface(depth);
+            state->Apply();
+            dev->SetViewport(&viewport);
+        }
+        Release(state); Release(depth); Release(target);
+    }
+};
+struct CPostEffects {
+    Device* device=nullptr;
+    Raster scene, blur[2], frames[2];
+    Shader* shaders[5]{};
+    UINT width=0,height=0;
+    D3DFORMAT format=D3DFMT_UNKNOWN;
+    int current=0;
+    ULONGLONG last=0;
+    bool ready=false;
+    void Close() {
+        for(auto& s:shaders) Release(s);
+        scene.Close();
+        for(auto& r:blur) r.Close();
+        for(auto& r:frames) r.Close();
+        device=nullptr;
+        last=0;
+        ready=false;
+    }
+    bool Open(Device* dev,const D3DSURFACE_DESC& desc) {
+        if(ready && device==dev && width==desc.Width && height==desc.Height && format==desc.Format) return true;
+        Close();
+        device=dev; width=desc.Width; height=desc.Height; format=desc.Format;
+        const DWORD* code[]={Threshold,Cross,Diagonal,Compose,Copy};
+        for(int i=0;i<5;i++)
+            if(FAILED(dev->CreatePixelShader(code[i],&shaders[i]))) return false;
+        if(!scene.Create(dev,width,height,format)) return false;
+        for(auto& r:blur) if(!r.Create(dev,256,128,D3DFMT_A8R8G8B8)) return false;
+        for(auto& r:frames) if(!r.Create(dev,width,height,format)) return false;
+        ready=true;
+        Log("CPostEffects opened %lux%lu, MSAA %d",width,height,int(desc.MultiSampleType));
+        return true;
+    }
+    bool Draw(Surface* target,UINT w,UINT h,int pass,Texture* src,Texture* glow=nullptr,Texture* prior=nullptr) {
+        struct Vertex {float x,y,z,rhw,u,v;};
+        const float x=w-.5f,y=h-.5f;
+        Vertex vertices[]={{-.5f,-.5f,0,1,0,0},{x,-.5f,0,1,1,0},{-.5f,y,0,1,0,1},{x,y,0,1,1,1}};
+        for(int i=0;i<3;i++) device->SetTexture(i,nullptr);
+        return SUCCEEDED(device->SetRenderTarget(0,target))
+            && SUCCEEDED(device->SetTexture(0,src))
+            && SUCCEEDED(device->SetTexture(1,glow))
+            && SUCCEEDED(device->SetTexture(2,prior))
+            && SUCCEEDED(device->SetPixelShader(shaders[pass]))
+            && SUCCEEDED(device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,vertices,sizeof(Vertex)));
+    }
+    bool Render(Device* d) {
+        SavedState saved(d);
+        D3DSURFACE_DESC desc{};
+        if(!saved.Save() || FAILED(saved.target->GetDesc(&desc)) || !Open(d,desc)) return false;
+        if(FAILED(d->StretchRect(saved.target,nullptr,scene.surface,nullptr,D3DTEXF_NONE))) return false;
+        if(FAILED(d->SetDepthStencilSurface(nullptr)) || FAILED(d->SetVertexShader(nullptr)) ||
+           FAILED(d->SetFVF(D3DFVF_XYZRHW|D3DFVF_TEX1))) return false;
+        for(auto state:{D3DRS_ZENABLE,D3DRS_ZWRITEENABLE,D3DRS_ALPHATESTENABLE,D3DRS_ALPHABLENDENABLE,
+                        D3DRS_SCISSORTESTENABLE,D3DRS_STENCILENABLE,D3DRS_FOGENABLE,D3DRS_SRGBWRITEENABLE,
+                        D3DRS_LIGHTING,D3DRS_CLIPPLANEENABLE})
+            d->SetRenderState(state,0);
+        d->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE);
+        d->SetRenderState(D3DRS_COLORWRITEENABLE,15);
+        for(int i=0;i<3;i++) {
+            d->SetSamplerState(i,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP);
+            d->SetSamplerState(i,D3DSAMP_ADDRESSV,D3DTADDRESS_CLAMP);
+            d->SetSamplerState(i,D3DSAMP_MINFILTER,D3DTEXF_LINEAR);
+            d->SetSamplerState(i,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR);
+            d->SetSamplerState(i,D3DSAMP_MIPFILTER,D3DTEXF_NONE);
+            d->SetSamplerState(i,D3DSAMP_SRGBTEXTURE,FALSE);
+        }
+        const auto now=GetTickCount64();
+        const int limit=std::clamp(Read<int>(0x252e510),0,255);
+        const int strength=std::clamp(Read<int>(0x252e50c),0,255);
+        float alpha=Read<float>(0x252e564), offset=Read<float>(0x252e568);
+        if(!(alpha>=0 && alpha<=255 && offset>=0 && offset<=32)) return false;
+        float weight=bloom ? strength*(8.f/255)*intensity : 0;
+        // Let the game's existing motion blur handle history when explicitly enabled.
+        const bool useHistory=trails && !Read<BYTE>(0x1bf1021) && last && now-last<180;
+        float age=std::clamp(float(now-last)*.03f,0.35f,3.f);
+        float mix=useHistory ? std::pow(history,age) : 0;
+        float constants[12]={float(limit/2)/255,weight,trails ? floorf(floorf(alpha)*.8f)/255 : 0,mix,
+                             0,0,0,0,floorf(offset)/width,floorf(offset)/height,0,0};
+        if(colour) for(int i=0;i<3;i++)
+            constants[4+i]=floorf(std::clamp(Read<float>(0x252e53c+i*4),0.f,255.f))/255;
+        if(FAILED(d->SetPixelShaderConstantF(0,constants,3))) return false;
+        if(weight>0) {
+            if(!Draw(blur[0].surface,256,128,0,scene.tex)) return false;
+            for(int i=0;i<2;i++)
+                if(!Draw(blur[1].surface,256,128,1,blur[0].tex) ||
+                   !Draw(blur[0].surface,256,128,2,blur[1].tex)) return false;
+        }
+        if(!Draw(frames[current].surface,width,height,3,scene.tex,weight>0?blur[0].tex:scene.tex,
+                 useHistory?frames[1-current].tex:scene.tex)) return false;
+        if(!Draw(saved.target,width,height,4,frames[current].tex)) return false;
+        static unsigned count=0;
+        ++count;
+        if(count==1 || count==60 || count==300 || count==900)
+            Log("Frame %u limit=%d intensity=%d blur=%.2f offset=%.2f sun=%.2f history=%.3f",count,limit,
+                strength,alpha,offset,Read<float>(0x252e4ec),mix);
+        current=1-current;
+        last=now;
+        return true;
+    }
+} post;
+
+// Use the active language at draw time. The game uses its own character
+// indices for accented and Cyrillic glyphs. Chinese and Persian use Unicode.
+struct MenuLabels {
+    const wchar_t* window;
+    const wchar_t* trails;
+};
+constexpr MenuLabels english{L"WINDOWED MODE",L"TRAILS"};
+constexpr MenuLabels labels[]={
+    english,
+    {L"MODE FEN\210TR\207",L"R\207MANENCE"},        // French
+    {L"FENSTERMODUS",L"NACHZIEHEFFEKT"},           // German
+    {L"MODALIT\200 FINESTRA",L"TRACCE"},           // Italian
+    {L"MODO VENTANA",L"RASTROS"},                 // Spanish
+    english,                                      // Polish placeholder
+    {L"OKO\255\255\221\206 PE\204\205\226",L"\216\207E\206\201\221"}, // Russian
+    {L"\213iko\256\256\234\235 pe\233\234\257",L"\216\236e\235\230\234"}, // Ukrainian
+    {L"RE\216IM V OKN\214",L"STOPY"},              // Czech
+    english,                                      // Slovak placeholder
+    english,                                      // Japanese not shipped
+    {L"窗口化模式",L"经典拖影（Trails）"},             // Simplified Chinese
+    {L"حالت پنجره‌ای",L"ردها"},                       // Persian
+    {L"MODO JANELA",L"RASTROS"}                   // Portuguese
+};
+const wchar_t* MenuText(int language,const char* key,const wchar_t* original) {
+    const auto& names=unsigned(language)<sizeof labels/sizeof *labels ? labels[language] : english;
+    if(!strcmp(key,"FEM_SCF")) return names.window;
+    if(!strcmp(key,"FED_TRA")) return names.trails;
+    if(!original || !original[wcsspn(original,L" \t\r\n")]) {
+        if(!strcmp(key,"FED_FLS")) return L"FULLSCREEN";
+        if(!strcmp(key,"FED_WND")) return L"WINDOWED";
+        if(!strcmp(key,"FEM_ON")) return L"ON";
+        if(!strcmp(key,"FEM_OFF")) return L"OFF";
+    }
+    return original;
+}
+// RDX carries the menu key at the original CText::Get call sites.
+// Use the same lookup for rendering and calculating the selection width.
+const wchar_t* GetMenuText(void*,const char* key) {
+    using Get=const wchar_t*(*)(void*,const char*);
+    auto get=reinterpret_cast<Get>(game+0x3a95b8);
+    const auto* original=get(game+0x254b2e0,key);
+    if(Read<int>(0x19b5ef0+0x1a4)!=41) return original;
+    return MenuText(Read<int>(0x19b5f4c),key,original);
+}
+
+// Native CMenuScreenCustom / CCFOSelect layouts in the supported x64 build.
+using ChangeFunc = void (*)(int8_t,int8_t);
+struct CCFOSelect {
+    int8_t* value;
+    const char *category,*name;
+    const char* const* texts;
+    int8_t count,applyOnEnter,displayed,saved;
+    ChangeFunc change;
+    bool disableInGame;
+};
+struct CMenuEntry {
+    int32_t action;
+    char label[8];
+    CCFOSelect* option;
+    int32_t slot,target;
+    uint16_t x,y;
+    uint8_t alignment;
+};
+static_assert(sizeof(CCFOSelect)==0x38 && offsetof(CCFOSelect,change)==0x28);
+static_assert(sizeof(CMenuEntry)==0x28 && offsetof(CMenuEntry,option)==0x10);
+CCFOSelect* selectTrails=nullptr;
+CCFOSelect* visualStyle=nullptr;
+ChangeFunc changeStyle=nullptr;
+int8_t toggleValue;
+bool preference;
+void SetTrails(bool on,bool save) {
+    enabled=on;
+    toggleValue=on?1:0;
+    if(selectTrails) selectTrails->displayed=selectTrails->saved=toggleValue;
+    post.last=0;
+    if(save) {
+        preference=on;
+        if(!WritePrivateProfileStringW(L"SkyGfx",L"Enabled",on?L"1":L"0",iniPath))
+            Log("Could not save Enabled (%lu)",GetLastError());
+    }
+    Log("TRAILS %s (style %d)",on?"ON":"OFF",Read<int8_t>(0x19b6654));
+}
+void ChangeVisualStyle(int8_t oldValue,int8_t newValue) {
+    changeStyle(oldValue,newValue);
+    SetTrails(newValue==1 && preference,false);
+}
+void ChangeTrails(int8_t,int8_t newValue) {
+    if(newValue && *visualStyle->value!=1) {
+        const auto previous=*visualStyle->value;
+        *visualStyle->value=visualStyle->displayed=visualStyle->saved=1;
+        // Use the game's normal timecycle reload and settings save.
+        changeStyle(previous,1);
+    }
+    SetTrails(newValue!=0,true);
+}
+void RegisterGraphicsOptions() {
+    if(visualStyle) return;
+    auto* entries=reinterpret_cast<CMenuEntry*>(game+0xcaa6b0);
+    auto& motion=entries[8];
+    int count=0;
+    while(count<18 && entries[count].action) {
+        if(!memcmp(entries[count].label,"FED_TRA",8)) return;
+        ++count;
+    }
+    if(memcmp(game+0xcaa690,"FET_GFX",8) ||
+       memcmp(entries[7].label,"FED_VIS",8) || entries[7].action!=-2 ||
+       memcmp(motion.label,"FED_MBL",8) || motion.action!=-2 ||
+       count<11 || count>=17 || memcmp(entries[count-2].label,"FET_DEF",8) ||
+       memcmp(entries[count-1].label,"FEDS_TB",8) || !motion.option || motion.option->count!=2 ||
+       !entries[7].option || !entries[7].option->change ||
+       entries[7].option->value!=reinterpret_cast<int8_t*>(game+0x19b6654)) {
+        Log("Unexpected GRAPHICS SETUP layout. Menu left unchanged.");
+        return;
+    }
+    visualStyle=entries[7].option;
+    changeStyle=visualStyle->change;
+    visualStyle->change=ChangeVisualStyle;
+    SetTrails(*visualStyle->value==1 && preference,false);
+    // Use the same registration API as the game's optional Neo Road Gloss row.
+    using Cursor = void(*)(int,int8_t,bool);
+    using Add = void(*)(const char*,uint16_t,uint16_t,uint8_t,const char* const*,int8_t,
+                        int8_t*,bool,ChangeFunc,const char*,const char*,bool);
+    auto FrontendOptionSetCursor=reinterpret_cast<Cursor>(game+0x3ab1fb);
+    auto FrontendOptionAddSelect=reinterpret_cast<Add>(game+0x3ad43d);
+    int screen=Read<int>(0x1bf1008), cursor=Read<int>(0xcaf9e8);
+    bool overwrite=Read<BYTE>(0x1bf100c)!=0;
+    FrontendOptionSetCursor(0x29,9,false);
+    FrontendOptionAddSelect("FED_TRA",0,0,1,motion.option->texts,2,&toggleValue,false,
+                            ChangeTrails,nullptr,nullptr,false);
+    FrontendOptionSetCursor(screen,int8_t(cursor),overwrite);
+    selectTrails=entries[9].option;
+    Log("GRAPHICS SETUP: registered FED_TRA after FED_MBL");
+}
+void LoadSettings() {
+    using Load = void (*)(void*);
+    reinterpret_cast<Load>(game+0x3afbb1)(game+0x19b5ef0);
+    // Supply startup preferences before the native video mode enumeration.
+    int mode=Option(L"Windowed",1,2);
+    if(mode!=2) *reinterpret_cast<int*>(game+0x19b6640)=mode;
+    if(mode==1) {
+        int width=std::max(800,Option(L"Width",1280,7680));
+        int height=std::max(600,Option(L"Height",800,4320));
+        *reinterpret_cast<int*>(game+0x19b6634)=width;
+        *reinterpret_cast<int*>(game+0x19b6638)=height;
+        *reinterpret_cast<int*>(game+0x19b663c)=32;
+        Log("Windowed startup requested %dx%d",width,height);
+    }
+    RegisterGraphicsOptions();
+}
+
+void Close() { post.Close(); }
+bool Render() {
+    static bool pressed=false;
+    static ULONGLONG retry=0;
+    if(key) {
+        DWORD pid=0;
+        GetWindowThreadProcessId(GetForegroundWindow(),&pid);
+        bool down=pid==GetCurrentProcessId() && (GetAsyncKeyState(key)&0x8000);
+        if(down && !pressed) {
+            SetTrails(!enabled,true);
+        }
+        pressed=down;
+    }
+    if(!enabled || GetTickCount64()<retry) return false;
+    Device* d=Read<Device*>(0x2561368);
+    if(!d || !post.Render(d)) {
+        post.Close();
+        retry=GetTickCount64()+5000;
+        Log("Post effects unavailable, returning to native rendering.");
+        return false;
+    }
+    return true;
+}
+float GetSunSize(float size) {
+    if(sun && enabled && Read<int>(0xcaf9f0)==1 && size>=0 && size<=32)
+        return size*sunScale;
+    return std::min(size/10.f,7.f);
+}
+
+bool Install() {
+    Site sites[]={
+        {0x6c33d8,"0fb60516c65e0085c074260fb6450485c0740c488b8d20010000e8e105ceff",uintptr_t(Render)},
+        // CPostFX::Close and librw's resource release immediately before Reset.
+        {0x6c1b3f,"488d0ddfe2ed01e849f8ceff",uintptr_t(Close)},
+        {0x96957f,"488d0dfeacc301e8097ea4ff",uintptr_t(Close)},
+        // Preserve CCoronas::DoSunAndMoon direction, occlusion and native sprite rendering.
+        {0x7c16ea,"f30f5e05d24a3600f30f100d3aa837000f2fc87617e87eb9befff30f5e05b84a3600",uintptr_t(GetSunSize)},
+        {0x7c17ff,"f30f5e05bd493600f30f100d25a737000f2fc87617e869b8befff30f5e05a3493600",uintptr_t(GetSunSize)},
+        // Intercept the single startup CMenuManager::LoadSettings call.
+        {0x88cc0e,"488d0ddb921201e8972fb2ff",uintptr_t(LoadSettings)},
+        // Graphics labels, selected option width and select values.
+        {0x60f0da,"488d0dffc1f301e8d2a4d9ff",uintptr_t(GetMenuText)},
+        {0x6102a8,"488d0d31b0f301e80493d9ff",uintptr_t(GetMenuText)},
+        {0x610146,"488d0d93b1f301e86694d9ff",uintptr_t(GetMenuText)}
+    };
+    for(auto& s:sites) if(!s.Prepare()) {
+        Log("Unexpected instructions at +%zx. Patch disabled.",s.rva);
+        return false;
+    }
+    // Success continues at +6c342b after both native passes. On failure the
+    // stock flag selects the regular radiosity call or just the colour pass.
+    // The preceding frame-dirty local is always zero on entry to this case.
+    BYTE tail[]={0x84,0xc0,0x75,0x43,0x80,0x3d,0,0,0,0,0,0x74,0x18};
+    int rel=0xcaf9f5-(0x6c33d8+23);
+    memcpy(tail+6,&rel,4);
+    memcpy(sites[0].replacement+12,tail,sizeof tail);
+    for(size_t i=0;i<sizeof sites/sizeof *sites;i++) {
+        if(!sites[i].Write(sites[i].replacement)) {
+            while(i) { --i; sites[i].Write(sites[i].original); }
+            return false;
+        }
+    }
+    return true;
+}
+}
+extern "C" __declspec(dllexport) void InitializeASI() {
+    static bool initialized=false;
+    if(initialized) return;
+    initialized=true;
+    game=(BYTE*)GetModuleHandleW(nullptr);
+    HMODULE self=nullptr;
+    if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCWSTR>(&InitializeASI), &self)) return;
+    auto n=GetModuleFileNameW(self,iniPath,MAX_PATH);
+    if(n<4 || n>=MAX_PATH) return;
+    wcscpy(iniPath+n-4,L".ini");
+    wcscpy(logPath,iniPath);
+    wcscpy(logPath+n-4,L".log");
+    if(!Supported()) { Log("Unsupported executable. Nothing changed."); return; }
+    enabled=Option(L"Enabled",1);
+    preference=enabled;
+    key=Option(L"ToggleKey",VK_F9,255);
+    bloom=Option(L"Radiosity",1);
+    trails=Option(L"Trails",1);
+    sun=Option(L"Sun",1);
+    colour=Option(L"ColourFilter",1);
+    intensity=Option(L"Intensity",100,200)*.01f;
+    sunScale=Option(L"SunScale",100,200)*.01f;
+    history=Option(L"History",32,128)/255.f;
+    Log("SkyGfx 0.4 x64. PS2 patch %s", Install()?"ready":"disabled");
+}
