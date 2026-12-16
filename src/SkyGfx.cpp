@@ -317,42 +317,56 @@ float GetSunSize(float size) {
 }
 
 bool Install() {
+    if(build==GameBuild::Unknown) return false;
     Site sites[]={
-        {0x6c33d8,"0fb60516c65e0085c074260fb6450485c0740c488b8d20010000e8e105ceff",uintptr_t(Render)},
+        SelectSite({0x6c33d8,"0fb60516c65e0085c074260fb6450485c0740c488b8d20010000e8e105ceff"},
+                   {0x6c3428,"0fb605c6c55e0085c074260fb6450485c0740c488b8d20010000e89105ceff"},uintptr_t(Render)),
         // CPostFX::Close and librw's resource release immediately before Reset.
-        {0x6c1b3f,"488d0ddfe2ed01e849f8ceff",uintptr_t(Close)},
-        {0x96957f,"488d0dfeacc301e8097ea4ff",uintptr_t(Close)},
+        SelectSite({0x6c1b3f,"488d0ddfe2ed01e849f8ceff"},
+                   {0x6c1b8f,"488d0d8fe2ed01e8f9f7ceff"},uintptr_t(Close)),
+        SelectSite({0x96957f,"488d0dfeacc301e8097ea4ff"},
+                   {0x9695df,"488d0d9eacc301e8a97da4ff"},uintptr_t(Close)),
         // Preserve CCoronas::DoSunAndMoon direction, occlusion and native sprite rendering.
-        {0x7c16ea,"f30f5e05d24a3600f30f100d3aa837000f2fc87617e87eb9befff30f5e05b84a3600",uintptr_t(GetSunSize)},
-        {0x7c17ff,"f30f5e05bd493600f30f100d25a737000f2fc87617e869b8befff30f5e05a3493600",uintptr_t(GetSunSize)},
+        SelectSite({0x7c16ea,"f30f5e05d24a3600f30f100d3aa837000f2fc87617e87eb9befff30f5e05b84a3600"},
+                   {0x7c173a,"f30f5e05824a3600f30f100deaa737000f2fc87617e82eb9befff30f5e05684a3600"},uintptr_t(GetSunSize)),
+        SelectSite({0x7c17ff,"f30f5e05bd493600f30f100d25a737000f2fc87617e869b8befff30f5e05a3493600"},
+                   {0x7c184f,"f30f5e056d493600f30f100dd5a637000f2fc87617e819b8befff30f5e0553493600"},uintptr_t(GetSunSize)),
         // Intercept the single startup CMenuManager::LoadSettings call.
-        {0x88cc0e,"488d0ddb921201e8972fb2ff",uintptr_t(LoadSettings)},
+        SelectSite({0x88cc0e,"488d0ddb921201e8972fb2ff"},
+                   {0x88cc6e,"488d0d7b921201e8372fb2ff"},uintptr_t(LoadSettings)),
         // Graphics labels, selected option width and select values.
-        {0x60f0da,"488d0dffc1f301e8d2a4d9ff",uintptr_t(GetMenuText)},
-        {0x6102a8,"488d0d31b0f301e80493d9ff",uintptr_t(GetMenuText)},
-        {0x610146,"488d0d93b1f301e86694d9ff",uintptr_t(GetMenuText)},
+        SelectSite({0x60f0da,"488d0dffc1f301e8d2a4d9ff"},
+                   {0x60f10a,"488d0dcfc1f301e8a2a4d9ff"},uintptr_t(GetMenuText)),
+        SelectSite({0x6102a8,"488d0d31b0f301e80493d9ff"},
+                   {0x6102d8,"488d0d01b0f301e8d492d9ff"},uintptr_t(GetMenuText)),
+        SelectSite({0x610146,"488d0d93b1f301e86694d9ff"},
+                   {0x610176,"488d0d63b1f301e83694d9ff"},uintptr_t(GetMenuText)),
         // The two other styles finish their native passes here. Both have
         // the same frame-dirty assignment and motion blur tail as PS2.
-        {0x6c33a5,"c64504010fb60571dc520185c0741f0fb60565dc5201",uintptr_t(Render)},
-        {0x6c34b1,"c64504010fb60565db520185c0741f0fb60559db5201",uintptr_t(Render)}
+        SelectSite({0x6c33a5,"c64504010fb60571dc520185c0741f0fb60565dc5201"},
+                   {0x6c33f5,"c64504010fb60521dc520185c0741f0fb60515dc5201"},uintptr_t(Render)),
+        SelectSite({0x6c34b1,"c64504010fb60565db520185c0741f0fb60559db5201"},
+                   {0x6c3501,"c64504010fb60515db520185c0741f0fb60509db5201"},uintptr_t(Render))
     };
     for(auto& s:sites) if(!s.Prepare()) {
         Log("Unexpected instructions at +%zx. Patch disabled.",s.rva);
         return false;
     }
-    // Success continues at +6c342b after both native passes. On failure the
+    // Success continues 0x53 bytes past the PS2 site after both native passes. On failure the
     // stock flag selects the regular radiosity call or just the colour pass.
     // The preceding frame-dirty local is always zero on entry to this case.
     BYTE tail[]={0x84,0xc0,0x75,0x43,0x80,0x3d,0,0,0,0,0,0x74,0x18};
-    int rel=0xcaf9f5-(0x6c33d8+23);
+    const int32_t ps2=int32_t(sites[0].rva);
+    const int32_t resume=ps2+0x53;
+    int32_t rel=0xcaf9f5-(ps2+23);
     memcpy(tail+6,&rel,4);
     memcpy(sites[0].replacement+12,tail,sizeof tail);
     // Resume at the shared equivalent of the displaced instructions
     // regardless of whether the optional overlay ran.
     for(auto& site:sites) {
-        if(site.rva!=0x6c33a5 && site.rva!=0x6c34b1) continue;
+        if(site.function!=uintptr_t(Render) || &site==&sites[0]) continue;
         site.replacement[12]=0xe9;
-        int32_t jump=0x6c342b-int32_t(site.rva+17);
+        int32_t jump=resume-int32_t(site.rva+17);
         memcpy(site.replacement+13,&jump,sizeof jump);
     }
     for(size_t i=0;i<sizeof sites/sizeof *sites;i++) {
@@ -387,5 +401,5 @@ extern "C" __declspec(dllexport) void InitializeASI() {
     intensity=Option(L"Intensity",100,200)*.01f;
     sunScale=Option(L"SunScale",100,200)*.01f;
     history=Option(L"History",32,128)/255.f;
-    Log("SkyGfx 0.5 x64. Graphics patch %s", Install()?"ready":"disabled");
+    Log("SkyGfx 0.6 x64. Graphics patch %s", Install()?"ready":"disabled");
 }

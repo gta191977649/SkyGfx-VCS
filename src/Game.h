@@ -25,11 +25,12 @@ void Log(const char* fmt,...) {
     fputc('\n',f);
     fclose(f);
 }
-bool Supported() {
-    wchar_t file[MAX_PATH]{};
-    if (GetModuleFileNameW(nullptr,file,MAX_PATH)>=MAX_PATH) return false;
+enum class GameBuild { Unknown, Original, FastFix2 };
+GameBuild build=GameBuild::Unknown;
+
+GameBuild IdentifyBuild(const wchar_t* file) {
     FILE* f=_wfopen(file,L"rb");
-    if (!f) return false;
+    if (!f) return GameBuild::Unknown;
     BCRYPT_ALG_HANDLE alg=nullptr;
     BCRYPT_HASH_HANDLE hash=nullptr;
     BYTE digest[32]{}, block[32768];
@@ -44,9 +45,22 @@ bool Supported() {
     fclose(f);
     if(hash) BCryptDestroyHash(hash);
     if(alg) BCryptCloseAlgorithmProvider(alg,0);
-    const BYTE known[] = {0xe5,0x76,0x37,0xd0,0x91,0x44,0x79,0xb3,0x96,0xb4,0xb8,0xf1,0xf6,0x7e,0xd9,0x05,
+    constexpr BYTE original[] = {0xe5,0x76,0x37,0xd0,0x91,0x44,0x79,0xb3,0x96,0xb4,0xb8,0xf1,0xf6,0x7e,0xd9,0x05,
                           0xda,0x51,0x6c,0x89,0xa8,0xfb,0xc6,0x34,0x09,0x70,0x95,0x56,0xf9,0x5b,0x83,0x18};
-    return ok && memcmp(digest,known,32)==0;
+    constexpr BYTE fastFix2[] = {0xe8,0x80,0x5d,0x4f,0xbb,0x57,0x81,0x7c,0x6f,0x02,0x0e,0x93,0x68,0xe0,0x79,0x34,
+                                 0x4e,0xae,0x70,0xd9,0xc0,0x32,0x38,0x78,0x69,0x6f,0x12,0x3d,0x7b,0x4f,0x88,0xb7};
+    if(ok && !memcmp(digest,original,sizeof digest)) return GameBuild::Original;
+    if(ok && !memcmp(digest,fastFix2,sizeof digest)) return GameBuild::FastFix2;
+    return GameBuild::Unknown;
+}
+bool Supported() {
+    wchar_t file[MAX_PATH]{};
+    DWORD n=GetModuleFileNameW(nullptr,file,MAX_PATH);
+    if(!n || n>=MAX_PATH) return false;
+    build=IdentifyBuild(file);
+    if(build==GameBuild::Unknown) return false;
+    Log("Game build: %s",build==GameBuild::FastFix2 ? "fast_fix2" : "original");
+    return true;
 }
 template<class T> void Release(T*& p) {
     if (p) p->Release();
@@ -61,6 +75,7 @@ struct Site {
     BYTE original[40]{}, replacement[40]{};
     size_t length=0;
     bool Prepare() {
+        if(!expected) return false;
         length=strlen(expected)/2;
         if(length<12 || length>sizeof original) return false;
         for(size_t i=0;i<length;i++) {
@@ -85,4 +100,15 @@ struct Site {
     }
 };
 
+// Both executables share the same data layout and function entry thunks.
+// Code locations and their relative operands differ by function.
+struct Location {
+    size_t rva;
+    const char* expected;
+};
+Site SelectSite(Location original,Location fastFix2,uintptr_t fn) {
+    if(build==GameBuild::Unknown) return {};
+    const auto& location=build==GameBuild::FastFix2 ? fastFix2 : original;
+    return {location.rva,location.expected,fn};
+}
 }

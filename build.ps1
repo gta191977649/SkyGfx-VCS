@@ -1,7 +1,8 @@
-param([string]$TextDirectory)
+param([string]$TextDirectory, [string[]]$Executables = @())
 
 $ErrorActionPreference = 'Stop'
 if ($TextDirectory) { $TextDirectory = (Resolve-Path -LiteralPath $TextDirectory).Path }
+$Executables = @($Executables | ForEach-Object { (Resolve-Path -LiteralPath $_).Path })
 Push-Location $PSScriptRoot
 try {
     New-Item -ItemType Directory -Force -Path build,dist | Out-Null
@@ -18,5 +19,11 @@ try {
         if ($LASTEXITCODE) { throw 'Test build failed' }
         & ./build/Check.exe $TextDirectory
         if ($LASTEXITCODE) { throw 'Menu tests failed' }
+    }
+    if ($Executables) {
+        g++ -std=c++17 -Ibuild -Wall -Wextra -O2 -static -municode qa/CheckBuild.cpp -lbcrypt -o build/CheckBuild.exe
+        if ($LASTEXITCODE) { throw 'Build verification tool failed to compile' }
+        & ./build/CheckBuild.exe @Executables
+        if ($LASTEXITCODE) { throw 'Executable compatibility tests failed' }
     }
 } finally { Pop-Location }

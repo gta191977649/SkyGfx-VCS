@@ -1,4 +1,4 @@
-SkyGfx 0.5 for GTA Vice City Stories 20th Anniversary Edition
+SkyGfx 0.6 for GTA Vice City Stories 20th Anniversary Edition
 Windows x64 | Direct3D 9 | Unofficial graphics patch
 Author: nurupo
 Contact: episodes27@gmail.com
@@ -10,7 +10,7 @@ in 11 languages, with English as the fallback.
 How to install
 
 1. Close the game. Open the folder containing gta_vcs.exe.
-2. Copy the scripts folder there. If upgrading from v0.4, replace only
+2. Copy the scripts folder there. If upgrading SkyGfx, replace only
    scripts\SkyGfx.asi to keep your existing configuration.
 3. If you already use a compatible x64 ASI loader, skip dinput8.dll.
    Otherwise copy the included dinput8.dll next to gta_vcs.exe.
@@ -43,7 +43,12 @@ Windowed=0 for fullscreen. Edit the INI while the game is closed.
 
 COMPATIBILITY
 
-This release supports the x64 gta_vcs.exe with the following SHA-256
+Supported x64 gta_vcs.exe builds (SHA-256)
+
+fast_fix2
+E8805D4FBB57817C6F020E9368E079344EAE70D9C0323878696F123D7B4F88B7
+
+Original 20th Anniversary Edition
 E57637D0914479B396B4B8F1F67ED905DA516C89A8FBC63409709556F95B8318
 
 On a different build the plugin leaves the game unchanged. Check

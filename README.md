@@ -8,7 +8,7 @@
 
 ## How to install
 
-1. Download the [v0.5 player ZIP](https://github.com/gta191977649/SkyGfx-VCS/releases/download/v0.5/SkyGfx-VCS-20th-v0.5-x64.zip) for **GTA Vice City Stories 20th Anniversary Edition (x64)**.
+1. Download the [v0.6 player ZIP](https://github.com/gta191977649/SkyGfx-VCS/releases/download/v0.6/SkyGfx-VCS-20th-v0.6-x64.zip) for **GTA Vice City Stories 20th Anniversary Edition (x64)**. Both the original build and fast_fix2 are supported.
 2. Close the game. Extract the `scripts` folder next to `gta_vcs.exe`. Keep your existing `SkyGfx.ini` when upgrading.
 3. If you need an x64 ASI loader, copy `dinput8.dll` next to `gta_vcs.exe`. Don’t overwrite an existing DLL.
 4. Enable **Trails** under **Options → Graphics Setup**, or press **F9** in game.
