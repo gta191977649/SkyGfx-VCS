@@ -25,7 +25,7 @@ foreach ($variant in 'Plugin','Full') {
         $files['LICENSE-mpg123.txt'] = "$PSScriptRoot\packaging\LICENSE-mpg123.txt"
         foreach ($name in $hashes.Keys) { $files[$name] = Join-Path $LoaderDirectory $name }
     }
-    $path = "$PSScriptRoot\dist\SkyGfx-VCS-v0.8-$variant-x64.zip"
+    $path = "$PSScriptRoot\dist\SkyGfx-VCS-v0.8.1-$variant-x64.zip"
     $temp = "$path.$([guid]::NewGuid()).tmp"
     try {
         $zip = [IO.Compression.ZipFile]::Open($temp, 'Create')

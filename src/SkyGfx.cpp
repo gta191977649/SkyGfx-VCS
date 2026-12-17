@@ -73,7 +73,9 @@ struct SavedState {
 struct CPostEffects {
     Device* device=nullptr;
     Raster scene, blur[2], frames[2];
-    Shader* shaders[2]{};
+    enum Pass { Overlay, Blit, Extract, Filter, Add, PassCount };
+    static constexpr UINT blurSize=256;
+    Shader* shaders[PassCount]{};
     UINT width=0,height=0;
     D3DFORMAT format=D3DFMT_UNKNOWN;
     int current=0;
@@ -93,17 +95,18 @@ struct CPostEffects {
         if(ready && device==dev && width==desc.Width && height==desc.Height && format==desc.Format) return true;
         Close();
         device=dev; width=desc.Width; height=desc.Height; format=desc.Format;
-        const DWORD* code[]={Compose,Copy};
-        for(int i=0;i<2;i++)
+        const DWORD* code[]={Compose,Copy,BrightPass,FilterPass,AddLight};
+        static_assert(sizeof(code)/sizeof(*code)==PassCount);
+        for(int i=0;i<PassCount;i++)
             if(FAILED(dev->CreatePixelShader(code[i],&shaders[i]))) return false;
         if(!scene.Create(dev,width,height,format)) return false;
-        for(auto& r:blur) if(!r.Create(dev,256,128,D3DFMT_A8R8G8B8)) return false;
+        for(auto& r:blur) if(!r.Create(dev,blurSize,blurSize,D3DFMT_A8R8G8B8)) return false;
         for(auto& r:frames) if(!r.Create(dev,width,height,format)) return false;
         ready=true;
         Log("CPostEffects opened %lux%lu, MSAA %d",width,height,int(desc.MultiSampleType));
         return true;
     }
-    bool Draw(Surface* target,UINT w,UINT h,int pass,Texture* src,Texture* prior=nullptr) {
+    bool Draw(Surface* target,UINT w,UINT h,Pass pass,Texture* src,Texture* prior=nullptr) {
         struct Vertex {float x,y,z,rhw,u,v;};
         const float x=w-.5f,y=h-.5f;
         Vertex vertices[]={{-.5f,-.5f,0,1,0,0},{x,-.5f,0,1,1,0},{-.5f,y,0,1,0,1},{x,y,0,1,1,1}};
@@ -157,9 +160,9 @@ struct CPostEffects {
             if(useHistory) mix=std::pow(history,age);
             float constants[12]={0,0,32.f/255,mix,0,0,0,0,2.f/width,2.f/height,0,0};
             if(FAILED(d->SetPixelShaderConstantF(0,constants,3)) ||
-               !Draw(frames[current].surface,width,height,0,scene.tex,
+               !Draw(frames[current].surface,width,height,Overlay,scene.tex,
                      useHistory?frames[1-current].tex:scene.tex) ||
-               !Draw(saved.target,width,height,1,frames[current].tex)) return false;
+               !Draw(saved.target,width,height,Blit,frames[current].tex)) return false;
         }
         static unsigned count=0;
         if(lastStyle!=style || !last) count=0;
@@ -437,5 +440,5 @@ extern "C" __declspec(dllexport) void VCSPLUGIN_Init(const VCSPLUGIN_Context* ct
     intensity=Option("Intensity",100,200)*.01f;
     sunScale=Option("SunScale",100,200)*.01f;
     history=Option("History",32,128)/255.f;
-    Log("SkyGfx 0.8 x64. Graphics patch %s", Install()?"ready":"disabled");
+    Log("SkyGfx 0.8.1 x64. Graphics patch %s", Install()?"ready":"disabled");
 }

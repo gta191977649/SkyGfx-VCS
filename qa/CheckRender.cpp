@@ -75,14 +75,37 @@ int main() {
     printf("threshold and additive passes (actual/expected)");
     Frame(40); Check(Pixel(back),40); Check(Pixel(post.blur[0].surface),0);
     Frame(120); Check(Pixel(post.blur[0].surface),70); Check(Pixel(back),190,1);
+    // One white column. Sample each intermediate buffer to distinguish
+    // axis from diagonal taps and per-tap truncation from rounded sums.
+    filterPasses=1;
+    Frame(0,1,100);
+    Check(Pixel(post.blur[1].surface,99,64),30);
+    Check(Pixel(post.blur[1].surface,100,64),60);
+    filterPasses=2;
+    Frame(0,1,100);
+    Check(Pixel(post.blur[0].surface,98,64),8);
+    Check(Pixel(post.blur[0].surface,100,64),16);
     filterPasses=4;
-    Frame(120);
-    int filtered=70;
-    for(int i=0;i<4;i++) filtered=7*int(std::round(filtered*36.f/255));
-    Check(Pixel(post.blur[0].surface),filtered,1);
-    Check(Pixel(back),120+2*int(std::round(filtered*128.f/255)),2);
-    Frame(0,1,100); int adjacent=Pixel(back,99,64);
-    assert(adjacent>0 && Pixel(back,70,64)==0 && Pixel(back,100,64)==255);
+    Frame(0,1,100);
+    Check(Pixel(back,99,64),2);
+    Check(Pixel(back,70,64),0);
+    Check(Pixel(back,100,64),255);
+    // Weather 4 at 04:19. Flat light on a vehicle must not accumulate
+    // the extra three contributions of a connected triangle strip.
+    Field<int>(game,0x252e510)=126;
+    Field<int>(game,0x252e50c)=44;
+    for(int grey:{61,62,63,122,139,180,215,255}) {
+        Frame(grey);
+        int filtered=std::max(0,grey-62);
+        for(int i=0;i<4;i++) filtered=4*((filtered*19)>>7);
+        Check(Pixel(post.blur[0].surface,128,200),filtered);
+        Check(Pixel(back),std::min(255,grey+((filtered*176)>>7)));
+    }
+    renderPasses=0;
+    Frame(180); Check(Pixel(back),180);
+    renderPasses=2;
+    Field<int>(game,0x252e50c)=0;
+    Frame(180); Check(Pixel(back),180);
     printf("\ncolour and fractional offsets");
     bloom=false; colour=true;
     Field<float>(game,0x252e544)=128;

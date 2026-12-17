@@ -1,4 +1,4 @@
-SkyGfx v0.8 for GTA Vice City Stories 20th Anniversary Edition
+SkyGfx v0.8.1 for GTA Vice City Stories 20th Anniversary Edition
 Windows x64 | Direct3D 9 | Original and fast_fix2
 Author: nurupo
 Contact: episodes27@gmail.com
@@ -39,6 +39,9 @@ LeedsEnvMult=0.4
 RadiosityFilterPasses=4
 RadiosityRenderPasses=2
 History=32
+
+RadiosityRenderPasses=2 applies one full PS2 composite. Keep Intensity=100
+to use the game's interpolated timecycle strength.
 
 History uses a fixed 32/255 contribution per PS2 frame by default.
 Native Motion Blur suppresses the extra history pass.
