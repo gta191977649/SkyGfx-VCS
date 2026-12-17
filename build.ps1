@@ -1,4 +1,4 @@
-param([string]$TextDirectory, [string[]]$Executables = @())
+param([string]$TextDirectory, [string[]]$Executables = @(), [switch]$TestRender)
 
 $ErrorActionPreference = 'Stop'
 if ($TextDirectory) { $TextDirectory = (Resolve-Path -LiteralPath $TextDirectory).Path }
@@ -15,6 +15,12 @@ try {
     "constexpr unsigned char defaultConfig[] = {$($defaults -join ',')};" | Set-Content build/Defaults.h -Encoding ASCII
     g++ -std=c++17 -Ibuild -Wall -Wextra -O2 -shared -static -s src/SkyGfx.cpp -o dist/SkyGfx.dll
     if ($LASTEXITCODE) { throw 'Plugin build failed' }
+    if ($TestRender) {
+        g++ -std=c++17 -Ibuild -Wall -Wextra -O2 -static qa/CheckRender.cpp -ld3d9 -o build/CheckRender.exe
+        if ($LASTEXITCODE) { throw 'D3D9 test build failed' }
+        & ./build/CheckRender.exe
+        if ($LASTEXITCODE) { throw 'D3D9 tests failed' }
+    }
     if ($TextDirectory) {
         g++ -std=c++17 -Ibuild -Wall -Wextra -O2 -static qa/Check.cpp -o build/Check.exe
         if ($LASTEXITCODE) { throw 'Test build failed' }

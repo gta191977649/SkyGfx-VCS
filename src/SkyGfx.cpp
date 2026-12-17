@@ -11,7 +11,7 @@ using Texture = IDirect3DTexture9;
 using Shader = IDirect3DPixelShader9;
 
 bool enabled, sun, bloom, trails, colour;
-int key;
+int key,filterPasses,renderPasses;
 float sunScale, intensity, history;
 // Never replace a player's config, including one created by another instance.
 bool PrepareConfig() {
@@ -73,7 +73,7 @@ struct SavedState {
 struct CPostEffects {
     Device* device=nullptr;
     Raster scene, blur[2], frames[2];
-    Shader* shaders[5]{};
+    Shader* shaders[2]{};
     UINT width=0,height=0;
     D3DFORMAT format=D3DFMT_UNKNOWN;
     int current=0;
@@ -93,8 +93,8 @@ struct CPostEffects {
         if(ready && device==dev && width==desc.Width && height==desc.Height && format==desc.Format) return true;
         Close();
         device=dev; width=desc.Width; height=desc.Height; format=desc.Format;
-        const DWORD* code[]={Threshold,Cross,Diagonal,Compose,Copy};
-        for(int i=0;i<5;i++)
+        const DWORD* code[]={Compose,Copy};
+        for(int i=0;i<2;i++)
             if(FAILED(dev->CreatePixelShader(code[i],&shaders[i]))) return false;
         if(!scene.Create(dev,width,height,format)) return false;
         for(auto& r:blur) if(!r.Create(dev,256,128,D3DFMT_A8R8G8B8)) return false;
@@ -103,23 +103,23 @@ struct CPostEffects {
         Log("CPostEffects opened %lux%lu, MSAA %d",width,height,int(desc.MultiSampleType));
         return true;
     }
-    bool Draw(Surface* target,UINT w,UINT h,int pass,Texture* src,Texture* glow=nullptr,Texture* prior=nullptr) {
+    bool Draw(Surface* target,UINT w,UINT h,int pass,Texture* src,Texture* prior=nullptr) {
         struct Vertex {float x,y,z,rhw,u,v;};
         const float x=w-.5f,y=h-.5f;
         Vertex vertices[]={{-.5f,-.5f,0,1,0,0},{x,-.5f,0,1,1,0},{-.5f,y,0,1,0,1},{x,y,0,1,1,1}};
         for(int i=0;i<3;i++) device->SetTexture(i,nullptr);
         return SUCCEEDED(device->SetRenderTarget(0,target))
             && SUCCEEDED(device->SetTexture(0,src))
-            && SUCCEEDED(device->SetTexture(1,glow))
             && SUCCEEDED(device->SetTexture(2,prior))
             && SUCCEEDED(device->SetPixelShader(shaders[pass]))
             && SUCCEEDED(device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,vertices,sizeof(Vertex)));
     }
+#include "Blur.h"
     bool Render(Device* d,int style) {
         SavedState saved(d);
         D3DSURFACE_DESC desc{};
         if(!saved.Save() || FAILED(saved.target->GetDesc(&desc)) || !Open(d,desc)) return false;
-        if(FAILED(d->StretchRect(saved.target,nullptr,scene.surface,nullptr,D3DTEXF_NONE))) return false;
+        if(style!=1 && FAILED(d->StretchRect(saved.target,nullptr,scene.surface,nullptr,D3DTEXF_NONE))) return false;
         if(FAILED(d->SetDepthStencilSurface(nullptr)) || FAILED(d->SetVertexShader(nullptr)) ||
            FAILED(d->SetFVF(D3DFVF_XYZRHW|D3DFVF_TEX1))) return false;
         for(auto state:{D3DRS_ZENABLE,D3DRS_ZWRITEENABLE,D3DRS_ALPHATESTENABLE,D3DRS_ALPHABLENDENABLE,
@@ -146,25 +146,21 @@ struct CPostEffects {
         float alpha=replacePasses ? Read<float>(0x252e564) : 40.f;
         float offset=replacePasses ? Read<float>(0x252e568) : 2.f;
         if(!(alpha>=0 && alpha<=255 && offset>=0 && offset<=32)) return false;
-        float weight=bloom ? strength*(8.f/255)*intensity : 0;
-        // Let the game's existing motion blur handle history when explicitly enabled.
         const bool useHistory=trails && lastStyle==style && !Read<BYTE>(0x1bf1021) && last && now-last<180;
-        float age=std::clamp(float(now-last)*.03f,0.35f,3.f);
-        float mix=useHistory ? std::pow(history,age) : 0;
-        float constants[12]={float(limit/2)/255,weight,trails ? floorf(floorf(alpha)*.8f)/255 : 0,mix,
-                             0,0,0,0,floorf(offset)/width,floorf(offset)/height,0,0};
-        if(replacePasses && colour) for(int i=0;i<3;i++)
-            constants[4+i]=floorf(std::clamp(Read<float>(0x252e53c+i*4),0.f,255.f))/255;
-        if(FAILED(d->SetPixelShaderConstantF(0,constants,3))) return false;
-        if(weight>0) {
-            if(!Draw(blur[0].surface,256,128,0,scene.tex)) return false;
-            for(int i=0;i<2;i++)
-                if(!Draw(blur[1].surface,256,128,1,blur[0].tex) ||
-                   !Draw(blur[0].surface,256,128,2,blur[1].tex)) return false;
+        float mix=useHistory ? history : 0;
+        if(replacePasses) {
+            auto channel=[](int i) { return int(std::clamp(Read<float>(0x252e53c+i*4),0.f,255.f)); };
+            if(!OverlayRender(saved.target,limit,strength,alpha,offset,mix,
+                D3DCOLOR_XRGB(channel(0),channel(1),channel(2)))) return false;
+        } else {
+            float age=std::clamp(float(now-last)*.03f,0.35f,3.f);
+            if(useHistory) mix=std::pow(history,age);
+            float constants[12]={0,0,32.f/255,mix,0,0,0,0,2.f/width,2.f/height,0,0};
+            if(FAILED(d->SetPixelShaderConstantF(0,constants,3)) ||
+               !Draw(frames[current].surface,width,height,0,scene.tex,
+                     useHistory?frames[1-current].tex:scene.tex) ||
+               !Draw(saved.target,width,height,1,frames[current].tex)) return false;
         }
-        if(!Draw(frames[current].surface,width,height,3,scene.tex,weight>0?blur[0].tex:scene.tex,
-                 useHistory?frames[1-current].tex:scene.tex)) return false;
-        if(!Draw(saved.target,width,height,4,frames[current].tex)) return false;
         static unsigned count=0;
         if(lastStyle!=style || !last) count=0;
         lastStyle=style;
@@ -310,7 +306,8 @@ void LoadSettings() {
     RegisterGraphicsOptions();
 }
 
-void Close() { post.Close(); }
+#include "Pipelines.h"
+void Close() { post.Close(); pipeline.Close(); }
 bool Render() {
     static bool pressed=false;
     static ULONGLONG retry=0;
@@ -370,7 +367,13 @@ bool Install() {
         SelectSite({0x6c33a5,"c64504010fb60571dc520185c0741f0fb60565dc5201"},
                    {0x6c33f5,"c64504010fb60521dc520185c0741f0fb60515dc5201"},uintptr_t(Render)),
         SelectSite({0x6c34b1,"c64504010fb60565db520185c0741f0fb60559db5201"},
-                   {0x6c3501,"c64504010fb60515db520185c0741f0fb60509db5201"},uintptr_t(Render))
+                   {0x6c3501,"c64504010fb60515db520185c0741f0fb60509db5201"},uintptr_t(Render)),
+        SelectSite({0x69af17,"e84308d1ffe8a3c1d0ffe8027bd1ff"},
+                   {0x69af67,"e8f307d1ffe853c1d0ffe8b27ad1ff"},uintptr_t(RenderScene)),
+        SelectSite({0x6c048b,"488b95a8000000488b8d18020000e8dda5ceff"},
+                   {0x6c04db,"488b95a8000000488b8d18020000e88da5ceff"},uintptr_t(RenderVehicle)),
+        SelectSite({0x6c0aaf,"488b5568488b8d88020000e8bc9fceff"},
+                   {0x6c0aff,"488b5568488b8d88020000e86c9fceff"},uintptr_t(RenderBuilding))
     };
     for(auto& s:sites) if(!s.Prepare()) {
         Log("Unexpected instructions at +%zx. Patch disabled.",s.rva);
@@ -388,6 +391,11 @@ bool Install() {
     // Resume at the shared equivalent of the displaced instructions
     // regardless of whether the optional overlay ran.
     for(auto& site:sites) {
+        if(site.function==uintptr_t(RenderVehicle) || site.function==uintptr_t(RenderBuilding)) {
+            // Pass the native callback frame (mov rcx, rbp) before the call.
+            memmove(site.replacement+3,site.replacement,12);
+            memcpy(site.replacement,"\x48\x89\xe9",3);
+        }
         if(site.function!=uintptr_t(Render) || &site==&sites[0]) continue;
         site.replacement[12]=0xe9;
         int32_t jump=resume-int32_t(site.rva+17);
@@ -413,6 +421,15 @@ extern "C" __declspec(dllexport) void VCSPLUGIN_Init(const VCSPLUGIN_Context* ct
     initialized=true;
     enabled=Option("Enabled",1);
     key=Option("ToggleKey",VK_F9,255);
+    pipeline.world=Option("WorldPipeline",1);
+    pipeline.vehicle=Option("VehiclePipeline",1);
+    pipeline.environment=Option("EnvironmentMapping",1);
+    char multiplier[32]{};
+    GetPrivateProfileStringA("SkyGfx","LeedsEnvMult","0.4",multiplier,sizeof multiplier,files.cfg_path);
+    float value=std::strtof(multiplier,nullptr);
+    if(std::isfinite(value)) pipeline.envMult=std::clamp(value,0.f,4.f);
+    filterPasses=Option("RadiosityFilterPasses",4,12);
+    renderPasses=Option("RadiosityRenderPasses",2,8);
     bloom=Option("Radiosity",1);
     trails=Option("Trails",1);
     sun=Option("Sun",1);
@@ -420,5 +437,5 @@ extern "C" __declspec(dllexport) void VCSPLUGIN_Init(const VCSPLUGIN_Context* ct
     intensity=Option("Intensity",100,200)*.01f;
     sunScale=Option("SunScale",100,200)*.01f;
     history=Option("History",32,128)/255.f;
-    Log("SkyGfx 0.7 x64. Graphics patch %s", Install()?"ready":"disabled");
+    Log("SkyGfx 0.8 x64. Graphics patch %s", Install()?"ready":"disabled");
 }

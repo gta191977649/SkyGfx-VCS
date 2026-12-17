@@ -33,7 +33,18 @@ void CheckExecutable(const wchar_t* file) {
     assert(!Install());
     game[last]^=1;
     assert(!memcmp(game+text,image+text,end-text));
+    for(size_t site:{0x69af17+shift,0x6c048b+shift,0x6c0aaf+shift}) {
+        game[site]^=1;
+        assert(!Install());
+        game[site]^=1;
+        assert(!memcmp(game+text,image+text,end-text));
+    }
     assert(Install());
+    for(size_t site:{0x6c048b+shift,0x6c0aaf+shift}) {
+        assert(!memcmp(game+site,"\x48\x89\xe9\x48\xb8",5));
+        assert(Read<uintptr_t>(site+5)==(site==0x6c048b+shift ?
+            uintptr_t(RenderVehicle):uintptr_t(RenderBuilding)));
+    }
     const size_t ps2=0x6c33d8+shift, resume=0x6c342b+shift;
     assert(ps2+16+Read<int8_t>(ps2+15)==resume);
     assert(ps2+23+Read<int32_t>(ps2+18)==0xcaf9f5);

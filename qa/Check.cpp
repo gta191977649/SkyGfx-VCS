@@ -65,6 +65,7 @@ int main(int argc,char** argv) {
         for(int state:{0,1,0,1}){
             post.last=47;
             ChangeTrails(1-state,state);
+            assert(FullPipeline()==(style==1 && state));
             assert(!post.last && enabled==state && toggleValue==state &&
                    selectTrails->displayed==state && selectTrails->saved==state &&
                    Option("Enabled",1-state)==state);

@@ -3,9 +3,11 @@
 #include <cstdio>
 #include <initializer_list>
 int main() {
-    for (auto entry : {"Threshold","Cross","Diagonal","Compose","Copy"}) {
+    for (auto entry : {"Compose","Copy","WorldVS","VehicleVS","WorldPS","VehiclePS","ReflectionPS"}) {
         ID3DBlob *shader=nullptr, *errors=nullptr;
-        HRESULT hr = D3DCompileFromFile(L"src/PostFX.hlsl",nullptr,nullptr,entry,"ps_3_0",
+        bool vs=strstr(entry,"VS")!=nullptr;
+        auto file=vs || strstr(entry,"PS") ? L"src/Materials.hlsl" : L"src/PostFX.hlsl";
+        HRESULT hr = D3DCompileFromFile(file,nullptr,nullptr,entry,vs?"vs_3_0":"ps_3_0",
                                       D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&shader,&errors);
         if(errors) {
             fprintf(stderr,"%s",(char*)errors->GetBufferPointer());

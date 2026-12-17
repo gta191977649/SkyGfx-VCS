@@ -1,4 +1,4 @@
-SkyGfx v0.7 for GTA Vice City Stories 20th Anniversary Edition
+SkyGfx v0.8 for GTA Vice City Stories 20th Anniversary Edition
 Windows x64 | Direct3D 9 | Original and fast_fix2
 Author: nurupo
 Contact: episodes27@gmail.com
@@ -27,8 +27,21 @@ The first launch creates plugins\SkyGfx.cfg from scripts\SkyGfx.ini if
 available. An existing CFG always takes priority. Edit it with the game
 closed. Enabled controls the patch. Trails controls smear and history.
 Windowed=2 follows the game's preference. Use 1 for windowed or 0 for
-fullscreen. PS2 uses custom radiosity and colour filtering. PSP and PC
-keep their native colours. All three styles support the sun correction.
+fullscreen. PS2 enables Leeds world lighting, two-pass vehicle reflections,
+radiosity and colour filtering. PSP and PC keep their native colours
+and the v0.7 Trails overlay. All styles support Sun and SunScale.
+
+Optional PS2 settings in [SkyGfx] (defaults apply to existing files)
+WorldPipeline=1
+VehiclePipeline=1
+EnvironmentMapping=1
+LeedsEnvMult=0.4
+RadiosityFilterPasses=4
+RadiosityRenderPasses=2
+History=32
+
+History uses a fixed 32/255 contribution per PS2 frame by default.
+Native Motion Blur suppresses the extra history pass.
 
 Check plugins\loader.log for VCSPLUGIN_Init and plugins\SkyGfx.log for
 "Graphics patch ready". An unknown build or unexpected instructions will
