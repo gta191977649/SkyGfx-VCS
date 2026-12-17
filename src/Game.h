@@ -1,7 +1,7 @@
 #pragma once
 #define NOMINMAX
 #include <windows.h>
-#include <bcrypt.h>
+#include "../third_party/gtavcs20-plugin-loader/vcsplugin.h"
 #include <d3d9.h>
 #include <cstdint>
 #include <cstddef>
@@ -9,57 +9,53 @@
 #include <cstring>
 namespace {
 BYTE* game;
-wchar_t logPath[MAX_PATH];
+VCSPluginFiles files{};
 template<class T> T Read(size_t rva) {
     T value;
     memcpy(&value,game+rva,sizeof value);
     return value;
 }
 void Log(const char* fmt,...) {
-    FILE* f = _wfopen(logPath,L"a");
-    if (!f) return;
+    char message[VCS_PLUGIN_LOG_MAX]{};
     va_list args;
     va_start(args,fmt);
-    vfprintf(f,fmt,args);
+    vsnprintf(message,sizeof message,fmt,args);
     va_end(args);
-    fputc('\n',f);
-    fclose(f);
+    vcs_plugin_log(files.log_path,"%s",message);
 }
 enum class GameBuild { Unknown, Original, FastFix2 };
 GameBuild build=GameBuild::Unknown;
 
-GameBuild IdentifyBuild(const wchar_t* file) {
-    FILE* f=_wfopen(file,L"rb");
-    if (!f) return GameBuild::Unknown;
-    BCRYPT_ALG_HANDLE alg=nullptr;
-    BCRYPT_HASH_HANDLE hash=nullptr;
-    BYTE digest[32]{}, block[32768];
-    bool ok=BCryptOpenAlgorithmProvider(&alg,BCRYPT_SHA256_ALGORITHM,nullptr,0)==0 &&
-            BCryptCreateHash(alg,&hash,nullptr,0,nullptr,0,0)==0;
-    while (ok) {
-        auto n=fread(block,1,sizeof block,f);
-        if (!n) break;
-        ok=BCryptHashData(hash,block,ULONG(n),0)==0;
+GameBuild IdentifyBuild(uint64_t hash) {
+    switch(hash) {
+        case 0xadb46b9476471303ULL: return GameBuild::Original;
+        case 0x4c051b2262126954ULL: return GameBuild::FastFix2;
+        default: return GameBuild::Unknown;
     }
-    ok=ok && !ferror(f) && BCryptFinishHash(hash,digest,32,0)==0;
-    fclose(f);
-    if(hash) BCryptDestroyHash(hash);
-    if(alg) BCryptCloseAlgorithmProvider(alg,0);
-    constexpr BYTE original[] = {0xe5,0x76,0x37,0xd0,0x91,0x44,0x79,0xb3,0x96,0xb4,0xb8,0xf1,0xf6,0x7e,0xd9,0x05,
-                          0xda,0x51,0x6c,0x89,0xa8,0xfb,0xc6,0x34,0x09,0x70,0x95,0x56,0xf9,0x5b,0x83,0x18};
-    constexpr BYTE fastFix2[] = {0xe8,0x80,0x5d,0x4f,0xbb,0x57,0x81,0x7c,0x6f,0x02,0x0e,0x93,0x68,0xe0,0x79,0x34,
-                                 0x4e,0xae,0x70,0xd9,0xc0,0x32,0x38,0x78,0x69,0x6f,0x12,0x3d,0x7b,0x4f,0x88,0xb7};
-    if(ok && !memcmp(digest,original,sizeof digest)) return GameBuild::Original;
-    if(ok && !memcmp(digest,fastFix2,sizeof digest)) return GameBuild::FastFix2;
-    return GameBuild::Unknown;
 }
-bool Supported() {
-    wchar_t file[MAX_PATH]{};
-    DWORD n=GetModuleFileNameW(nullptr,file,MAX_PATH);
-    if(!n || n>=MAX_PATH) return false;
-    build=IdentifyBuild(file);
-    if(build==GameBuild::Unknown) return false;
-    Log("Game build: %s",build==GameBuild::FastFix2 ? "fast_fix2" : "original");
+bool Supported(const VCSPLUGIN_Context* ctx) {
+    static_assert(sizeof(void*)==8 && VCSPLUGIN_API_VERSION==2);
+    if(!ctx || ctx->api_version!=VCSPLUGIN_API_VERSION ||
+       ctx->struct_size<sizeof(VCSPLUGIN_Context)) {
+        Log("Invalid plugin context. Requires gtavcs20-plugin-loader API 2.");
+        return false;
+    }
+    // Both supported x64 images have the same SizeOfImage.
+    if(ctx->module!=GetModuleHandleW(nullptr) || !ctx->base ||
+       ctx->base!=uintptr_t(ctx->module) || ctx->image_size!=0x2609000) {
+        Log("Unexpected game module or image size. Nothing changed.");
+        return false;
+    }
+    const auto detected=IdentifyBuild(ctx->binary_hash);
+    if(detected==GameBuild::Unknown) {
+        Log("Unsupported executable hash %016llx. Nothing changed.",
+            (unsigned long long)ctx->binary_hash);
+        return false;
+    }
+    game=reinterpret_cast<BYTE*>(ctx->base);
+    build=detected;
+    Log("Game build: %s (API %u)",build==GameBuild::FastFix2 ? "fast_fix2" : "original",
+        unsigned(ctx->api_version));
     return true;
 }
 template<class T> void Release(T*& p) {

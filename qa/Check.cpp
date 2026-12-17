@@ -39,9 +39,9 @@ void CheckText(const char* root,int language,const char* file) {
 }
 int main(int argc,char** argv) {
     assert(argc==2);
-    const char* files[]={"american","french","german","italian","spanish",nullptr,
+    const char* languages[]={"american","french","german","italian","spanish",nullptr,
         "russian","ukrainian","czech",nullptr,nullptr,"chinese","persian","portuguese"};
-    for(int i=0;i<14;i++) if(files[i]) CheckText(argv[1],i,files[i]);
+    for(int i=0;i<14;i++) if(languages[i]) CheckText(argv[1],i,languages[i]);
     for(int id:{-1,5,9,10,14,999}) {
         assert(!wcscmp(MenuText(id,"FED_TRA",nullptr),L"TRAILS"));
         assert(!wcscmp(MenuText(id,"FEM_SCF",L""),L"WINDOWED MODE"));
@@ -57,8 +57,8 @@ int main(int argc,char** argv) {
     game=data.data();
     CCFOSelect trailsEntry{};
     selectTrails=&trailsEntry;
-    GetFullPathNameW(L"build\\test-toggle.ini",MAX_PATH,iniPath,nullptr);
-    GetFullPathNameW(L"build\\test-toggle.log",MAX_PATH,logPath,nullptr);
+    GetFullPathNameA("build\\test-toggle.cfg",MAX_PATH,files.cfg_path,nullptr);
+    GetFullPathNameA("build\\test-toggle.log",MAX_PATH,files.log_path,nullptr);
     for(int style:{0,1,2,0}){
         game[0x19b6654]=style;
         memcpy(game+0xcaf9f0,&style,sizeof style);
@@ -67,9 +67,9 @@ int main(int argc,char** argv) {
             ChangeTrails(1-state,state);
             assert(!post.last && enabled==state && toggleValue==state &&
                    selectTrails->displayed==state && selectTrails->saved==state &&
-                   Option(L"Enabled",1-state)==state);
+                   Option("Enabled",1-state)==state);
             assert(game[0x19b6654]==style && Read<int>(0xcaf9f0)==style);
         }
     }
-    puts("Independent styles, ON/OFF menu state, history reset, INI persistence OK");
+    puts("Independent styles, ON/OFF menu state, history reset, CFG persistence OK");
 }

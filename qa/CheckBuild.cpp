@@ -3,7 +3,13 @@
 
 // Test the shipped instruction bytes in a private copy without running the game.
 void CheckExecutable(const wchar_t* file) {
-    const auto detected=IdentifyBuild(file);
+    FILE* input=_wfopen(file,L"rb");
+    assert(input);
+    uint64_t hash=14695981039346656037ULL;
+    for(int ch;(ch=fgetc(input))!=EOF;) hash=(hash^uint64_t(ch))*1099511628211ULL;
+    assert(!ferror(input));
+    fclose(input);
+    const auto detected=IdentifyBuild(hash);
     assert(detected!=GameBuild::Unknown);
     HANDLE exe=CreateFileW(file,GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
     assert(exe!=INVALID_HANDLE_VALUE);
@@ -44,8 +50,26 @@ void CheckExecutable(const wchar_t* file) {
 }
 int wmain(int argc,wchar_t** argv) {
     assert(argc>1);
-    GetFullPathNameW(L"build\\test-build.log",MAX_PATH,logPath,nullptr);
-    assert(IdentifyBuild(argv[0])==GameBuild::Unknown);
+    GetFullPathNameA("build\\test-build.log",MAX_PATH,files.log_path,nullptr);
+    VCSPLUGIN_Context ctx{};
+    assert(!Supported(nullptr) && !Supported(&ctx));
+    ctx.api_version=2;
+    ctx.module=GetModuleHandleW(nullptr);
+    ctx.base=uintptr_t(ctx.module);
+    ctx.image_size=0x2609000;
+    ctx.binary_hash=0x4c051b2262126954ULL;
+    assert(!Supported(&ctx));
+    ctx.struct_size=sizeof ctx;
+    assert(Supported(&ctx) && build==GameBuild::FastFix2);
+    ctx.api_version=1;
+    assert(!Supported(&ctx));
+    ctx.api_version=2;
+    ctx.binary_hash=0;
+    assert(!Supported(&ctx));
+    ctx.binary_hash=0xadb46b9476471303ULL;
+    assert(Supported(&ctx) && build==GameBuild::Original);
+    ctx.image_size=1;
+    assert(!Supported(&ctx));
     for(int i=1;i<argc;i++) CheckExecutable(argv[i]);
     return 0;
 }

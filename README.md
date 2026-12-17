@@ -8,7 +8,10 @@
 
 ## How to install
 
-1. Download the [v0.6 player ZIP](https://github.com/gta191977649/SkyGfx-VCS/releases/download/v0.6/SkyGfx-VCS-20th-v0.6-x64.zip) for **GTA Vice City Stories 20th Anniversary Edition (x64)**. Both the original build and fast_fix2 are supported.
-2. Close the game. Extract the `scripts` folder next to `gta_vcs.exe`. Keep your existing `SkyGfx.ini` when upgrading.
-3. If you need an x64 ASI loader, copy `dinput8.dll` next to `gta_vcs.exe`. Don’t overwrite an existing DLL.
-4. Enable **Trails** under **Options → Graphics Setup**, or press **F9** in game.
+For **GTA Vice City Stories 20th Anniversary Edition x64** (original or fast_fix2). Close the game first.
+
+1. **Upgrading from ASI?** Move `scripts/SkyGfx.asi` out of the game folder. Leave `scripts/SkyGfx.ini` for automatic import. Remove the old `dinput8.dll` only if it came with SkyGfx and no other mods need it.
+2. Choose one [v0.7 download](https://github.com/gta191977649/SkyGfx-VCS/releases/tag/v0.7) and extract it next to `gta_vcs.exe`.
+   - **[Plugin](https://github.com/gta191977649/SkyGfx-VCS/releases/download/v0.7/SkyGfx-VCS-v0.7-Plugin-x64.zip)** if you already use [gtavcs20-plugin-loader](https://github.com/0xcds4r/gtavcs20-plugin-loader/releases/tag/v0.5.16) (API v2).
+   - **[Full](https://github.com/gta191977649/SkyGfx-VCS/releases/download/v0.7/SkyGfx-VCS-v0.7-Full-x64.zip)** for a fresh install. Back up the original `libmpg123-0.dll` first. This package includes the loader and its matching audio library.
+3. Enable **Trails** in **Options → Graphics Setup** or press **F9** in game. Settings are saved in `plugins/SkyGfx.cfg`.

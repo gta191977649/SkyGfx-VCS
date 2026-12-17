@@ -2,18 +2,42 @@
 #include <cmath>
 #include <algorithm>
 #include "Shaders.h"
+#include "Defaults.h"
 
 namespace {
 using Device = IDirect3DDevice9;
 using Surface = IDirect3DSurface9;
 using Texture = IDirect3DTexture9;
 using Shader = IDirect3DPixelShader9;
-wchar_t iniPath[MAX_PATH];
+
 bool enabled, sun, bloom, trails, colour;
 int key;
 float sunScale, intensity, history;
-int Option(const wchar_t* name,int fallback,int max=1) {
-    return std::clamp(int(GetPrivateProfileIntW(L"SkyGfx",name,fallback,iniPath)),0,max);
+// Never replace a player's config, including one created by another instance.
+bool PrepareConfig() {
+    if(GetFileAttributesA(files.cfg_path)!=INVALID_FILE_ATTRIBUTES) return true;
+    if(GetLastError()!=ERROR_FILE_NOT_FOUND) return false;
+    char legacy[MAX_PATH]{};
+    if(!vcs_plugin_path_join(legacy,sizeof legacy,files.dir,"..\\scripts\\SkyGfx.ini")) return false;
+    if(CopyFileA(legacy,files.cfg_path,TRUE)) {
+        Log("Imported scripts/SkyGfx.ini into SkyGfx.cfg.");
+        return true;
+    }
+    const DWORD error=GetLastError();
+    if(error==ERROR_FILE_EXISTS) return true;
+    if(error!=ERROR_FILE_NOT_FOUND && error!=ERROR_PATH_NOT_FOUND) return false;
+    HANDLE f=CreateFileA(files.cfg_path,GENERIC_WRITE,FILE_SHARE_READ,nullptr,
+                         CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(f==INVALID_HANDLE_VALUE) return GetLastError()==ERROR_FILE_EXISTS;
+    DWORD written=0;
+    bool ok=WriteFile(f,defaultConfig,sizeof defaultConfig,&written,nullptr) &&
+            written==sizeof defaultConfig;
+    CloseHandle(f);
+    if(!ok) DeleteFileA(files.cfg_path);
+    return ok;
+}
+int Option(const char* name,int fallback,int max=1) {
+    return vcs_cfg_get_int(files.cfg_path,"SkyGfx",name,fallback,0,max);
 }
 struct Raster {
     Texture* tex=nullptr;
@@ -227,7 +251,7 @@ void SetTrails(bool on,bool save) {
     if(selectTrails) selectTrails->displayed=selectTrails->saved=toggleValue;
     post.last=0;
     if(save) {
-        if(!WritePrivateProfileStringW(L"SkyGfx",L"Enabled",on?L"1":L"0",iniPath))
+        if(!WritePrivateProfileStringA("SkyGfx","Enabled",on?"1":"0",files.cfg_path))
             Log("Could not save Enabled (%lu)",GetLastError());
     }
     Log("TRAILS %s (style %d)",on?"ON":"OFF",Read<int8_t>(0x19b6654));
@@ -273,11 +297,11 @@ void LoadSettings() {
     using Load = void (*)(void*);
     reinterpret_cast<Load>(game+0x3afbb1)(game+0x19b5ef0);
     // Supply startup preferences before the native video mode enumeration.
-    int mode=Option(L"Windowed",1,2);
+    int mode=Option("Windowed",2,2);
     if(mode!=2) *reinterpret_cast<int*>(game+0x19b6640)=mode;
     if(mode==1) {
-        int width=std::max(800,Option(L"Width",1280,7680));
-        int height=std::max(600,Option(L"Height",800,4320));
+        int width=std::max(800,Option("Width",1280,7680));
+        int height=std::max(600,Option("Height",800,4320));
         *reinterpret_cast<int*>(game+0x19b6634)=width;
         *reinterpret_cast<int*>(game+0x19b6638)=height;
         *reinterpret_cast<int*>(game+0x19b663c)=32;
@@ -378,28 +402,23 @@ bool Install() {
     return true;
 }
 }
-extern "C" __declspec(dllexport) void InitializeASI() {
+extern "C" __declspec(dllexport) void VCSPLUGIN_Init(const VCSPLUGIN_Context* ctx) {
     static bool initialized=false;
     if(initialized) return;
+    if(!vcs_plugin_files_init(&files,(const void*)&VCSPLUGIN_Init,"SkyGfx") || !Supported(ctx)) return;
+    if(!PrepareConfig()) {
+        Log("Cannot create or import SkyGfx.cfg. Check permissions. Patch disabled.");
+        return;
+    }
     initialized=true;
-    game=(BYTE*)GetModuleHandleW(nullptr);
-    HMODULE self=nullptr;
-    if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                           reinterpret_cast<LPCWSTR>(&InitializeASI), &self)) return;
-    auto n=GetModuleFileNameW(self,iniPath,MAX_PATH);
-    if(n<4 || n>=MAX_PATH) return;
-    wcscpy(iniPath+n-4,L".ini");
-    wcscpy(logPath,iniPath);
-    wcscpy(logPath+n-4,L".log");
-    if(!Supported()) { Log("Unsupported executable. Nothing changed."); return; }
-    enabled=Option(L"Enabled",1);
-    key=Option(L"ToggleKey",VK_F9,255);
-    bloom=Option(L"Radiosity",1);
-    trails=Option(L"Trails",1);
-    sun=Option(L"Sun",1);
-    colour=Option(L"ColourFilter",1);
-    intensity=Option(L"Intensity",100,200)*.01f;
-    sunScale=Option(L"SunScale",100,200)*.01f;
-    history=Option(L"History",32,128)/255.f;
-    Log("SkyGfx 0.6 x64. Graphics patch %s", Install()?"ready":"disabled");
+    enabled=Option("Enabled",1);
+    key=Option("ToggleKey",VK_F9,255);
+    bloom=Option("Radiosity",1);
+    trails=Option("Trails",1);
+    sun=Option("Sun",1);
+    colour=Option("ColourFilter",1);
+    intensity=Option("Intensity",100,200)*.01f;
+    sunScale=Option("SunScale",100,200)*.01f;
+    history=Option("History",32,128)/255.f;
+    Log("SkyGfx 0.7 x64. Graphics patch %s", Install()?"ready":"disabled");
 }
