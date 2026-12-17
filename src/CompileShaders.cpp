@@ -3,7 +3,7 @@
 #include <cstdio>
 #include <initializer_list>
 int main() {
-    for (auto entry : {"Compose","Copy","BrightPass","FilterPass","AddLight","WorldVS","VehicleVS","WorldPS","VehiclePS","ReflectionPS"}) {
+    for (auto entry : {"Compose","Copy","WorldVS","VehicleVS","WorldPS","VehiclePS","ReflectionPS","BuildingVS","BuildingPS","DiffuseVS"}) {
         ID3DBlob *shader=nullptr, *errors=nullptr;
         bool vs=strstr(entry,"VS")!=nullptr;
         auto file=vs || strstr(entry,"PS") ? L"src/Materials.hlsl" : L"src/PostFX.hlsl";

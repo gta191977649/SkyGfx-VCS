@@ -1,4 +1,4 @@
-SkyGfx v0.8.1 for GTA Vice City Stories 20th Anniversary Edition
+SkyGfx v0.9 for GTA Vice City Stories 20th Anniversary Edition
 Windows x64 | Direct3D 9 | Original and fast_fix2
 Author: nurupo
 Contact: episodes27@gmail.com
@@ -18,8 +18,8 @@ How to install
            If you already have a custom audio proxy, use Plugin instead
            after setting up a compatible loader.
 
-4. Start the game. Enable Trails below Motion Blur in Options > Graphics
-   Setup or press F9 during gameplay. Choose PSP, PS2 or PC independently.
+4. In Options > Graphics Setup, select PS2 and enable Trails for the full
+   effects. Press F9 to toggle Trails without changing your visual style.
 
 Settings and troubleshooting
 
@@ -27,11 +27,13 @@ The first launch creates plugins\SkyGfx.cfg from scripts\SkyGfx.ini if
 available. An existing CFG always takes priority. Edit it with the game
 closed. Enabled controls the patch. Trails controls smear and history.
 Windowed=2 follows the game's preference. Use 1 for windowed or 0 for
-fullscreen. PS2 enables Leeds world lighting, two-pass vehicle reflections,
+fullscreen. PS2 enables building lighting, two-pass vehicle reflections,
 radiosity and colour filtering. PSP and PC keep their native colours
 and the v0.7 Trails overlay. All styles support Sun and SunScale.
 
 Optional PS2 settings in [SkyGfx] (defaults apply to existing files)
+MaterialPipeline=VCSPC
+EnvMapSize=256
 WorldPipeline=1
 VehiclePipeline=1
 EnvironmentMapping=1
@@ -40,16 +42,21 @@ RadiosityFilterPasses=4
 RadiosityRenderPasses=2
 History=32
 
-RadiosityRenderPasses=2 applies one full PS2 composite. Keep Intensity=100
+The VCSPC shaders use the lighting and blur values supplied by the game.
+No additional data files are needed. Choose MaterialPipeline=Leeds for
+the previous materials. LeedsEnvMult only affects Leeds. VCSPC supports
+reflection sizes of 128, 256, 512 or 1024.
+
+RadiosityRenderPasses=2 matches the two VCSPC draws. Keep Intensity=100
 to use the game's interpolated timecycle strength.
 
 History uses a fixed 32/255 contribution per PS2 frame by default.
 Native Motion Blur suppresses the extra history pass.
 
 Check plugins\loader.log for VCSPLUGIN_Init and plugins\SkyGfx.log for
-"Graphics patch ready". An unknown build or unexpected instructions will
-disable the patch. Installing a game update can overwrite the loader.
-Check both audio DLLs again after updating the game.
+"SkyGfx 0.9-native x64. Graphics patch ready". An unknown game build or
+unexpected instructions will disable the patch. A game update can overwrite
+the loader. Check both audio DLLs again after updating the game.
 
 To uninstall, close the game and remove plugins\SkyGfx.dll. Keep the
 loader if other plugins use it. Otherwise restore the original backed-up
@@ -62,5 +69,7 @@ https://github.com/0xcds4r/gtavcs20-plugin-loader/releases/tag/v0.5.16
 The Full package includes the upstream release's unmodified mpg123 audio
 library as libmpg123-0-orig.dll. See LICENSE-mpg123.txt (LGPL 2.1).
 mpg123 project and source archives: https://www.mpg123.de/download/
-Rendering references include MTA-VCS, VCSPC, reVC and aap's SkyGfx.
+Materials and post processing follow VCSPC by the VCSPC Team. See LICENSE-VCSPC.txt.
+https://github.com/GTAmodding/VCSPC
+Other rendering references include MTA-VCS, reVC and aap's SkyGfx.
 https://github.com/aap/skygfx_vc

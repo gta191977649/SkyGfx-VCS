@@ -27,31 +27,46 @@ bool Blend(DWORD src,DWORD dst,DWORD op=D3DBLENDOP_ADD) {
            SUCCEEDED(device->SetRenderState(D3DRS_DESTBLEND,dst)) &&
            SUCCEEDED(device->SetRenderState(D3DRS_BLENDOP,op));
 }
-bool RadiosityRender(Raster& out,int limit,int strength) {
-    // SLUS_215.90 0x32D880. The GS uses FIX / 128. The legacy setting of
-    // two D3D draws represents one full GS composite, even in existing CFGs.
-    const int gain=std::clamp(int(strength*4*intensity),0,255);
-    const int threshold=std::clamp(limit/4,0,128);
-    const float params[]={float(threshold),gain*(renderPasses/2.f),0,0};
-    if(FAILED(device->SetFVF(D3DFVF_XYZRHW|D3DFVF_TEX1)) ||
-       FAILED(device->SetPixelShaderConstantF(0,params,1)) ||
-       !Draw(blur[0].surface,blurSize,blurSize,Extract,out.tex)) return false;
-
-    // 0x32DE4C: two pairs of axis/diagonal passes, four independent
-    // samples per pass. Do not connect adjacent quads across the target.
-    constexpr float step=1.f/blurSize;
-    constexpr float offsets[][4]={{step,0,0,step},{step,step,step,-step}};
-    for(int i=0;i<filterPasses;i++) {
-        if(FAILED(device->SetPixelShaderConstantF(2,offsets[i&1],1)) ||
-           !Draw(blur[1-(i&1)].surface,blurSize,blurSize,Filter,blur[i&1].tex)) return false;
-    }
-    return SUCCEEDED(device->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE)) &&
-           Blend(D3DBLEND_ONE,D3DBLEND_ONE) &&
-           Draw(out.surface,width,height,Add,blur[filterPasses&1].tex) &&
-           SUCCEEDED(device->SetPixelShader(nullptr)) &&
-           SUCCEEDED(device->SetFVF(D3DFVF_XYZRHW|D3DFVF_DIFFUSE|D3DFVF_TEX1));
+bool SetBlendFactor(int value) {
+    return SUCCEEDED(device->SetRenderState(D3DRS_BLENDFACTOR,D3DCOLOR_XRGB(value,value,value)));
 }
-bool OverlayRender(Surface* target,int limit,int strength,float alpha,float offset,float mix,DWORD tint) {
+bool Radiosity(Raster& out,int limit,int strength) {
+    constexpr float w=blurWidth,h=blurHeight;
+    // RwRasterRenderScaled uses the entire camera image. Sample at destination
+    // pixel centres, then reverse-subtract an untextured white quad.
+    if(!Bind(blur[0],out.tex) || !Quad(w,h,.5f/w,.5f/h,0xffffffff) ||
+       FAILED(device->SetTexture(0,nullptr)) ||
+       FAILED(device->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_SELECTARG2)) ||
+       FAILED(device->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE)) ||
+       !Blend(D3DBLEND_BLENDFACTOR,D3DBLEND_ONE,D3DBLENDOP_REVSUBTRACT) ||
+       !SetBlendFactor(limit/2) || !Quad(w,h,0,0,0xffffffff) ||
+       FAILED(device->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_MODULATE)) ||
+       !Blend(D3DBLEND_ONE,D3DBLEND_ONE)) return false;
+
+    // The three connecting strips also cover the full target. Keep all 14
+    // triangles in order so each contribution rounds on the 8-bit raster.
+    constexpr WORD indices[]={0,1,2,2,1,3, 4,5,2,2,5,3, 4,5,6,6,5,7,
+        8,9,6,6,9,7, 8,9,10,10,9,11, 12,13,10,10,13,11, 12,13,14,14,13,15};
+    constexpr int dx[]={-1,1,0,0,-1,1,-1,1},dy[]={0,0,-1,1,-1,-1,1,1};
+    Vertex q[16];
+    for(int i=0;i<filterPasses;i++) {
+        for(int j=0;j<4;j++) {
+            int k=4*(i&1)+j;
+            MakeQuad(q+4*j,w,h,(dx[k]+.5f)/w,(dy[k]+.5f)/h,D3DCOLOR_XRGB(36,36,36));
+        }
+        if(!Bind(blur[1-(i&1)],blur[i&1].tex) ||
+           FAILED(device->Clear(0,nullptr,D3DCLEAR_TARGET,0,1,0)) ||
+           FAILED(device->DrawIndexedPrimitiveUP(D3DPT_TRIANGLELIST,0,16,14,
+               indices,D3DFMT_INDEX16,q,sizeof(Vertex)))) return false;
+    }
+    if(!Bind(out,blur[filterPasses&1].tex) ||
+       !Blend(D3DBLEND_BLENDFACTOR,D3DBLEND_ONE) ||
+       !SetBlendFactor(std::clamp(int(strength*4*intensity),0,255))) return false;
+    for(int i=0;i<renderPasses;i++)
+        if(!Quad(width,height,.5f/width,.5f/height,0xffffffff)) return false;
+    return true;
+}
+bool BlurOverlay(Surface* target,int limit,int strength,int alpha,int offset,float mix,DWORD tint) {
     auto d=device;
     auto& out=frames[current];
     if(FAILED(d->SetPixelShader(nullptr)) ||
@@ -70,23 +85,24 @@ bool OverlayRender(Surface* target,int limit,int strength,float alpha,float offs
     d->SetTextureStageState(1,D3DTSS_COLOROP,D3DTOP_DISABLE);
     for(int i=0;i<3;i++) d->SetTexture(i,nullptr);
     if(FAILED(d->StretchRect(target,nullptr,out.surface,nullptr,D3DTEXF_NONE))) return false;
-    if(bloom && strength && renderPasses && !RadiosityRender(out,limit,strength)) return false;
+    if(bloom && strength && renderPasses && !Radiosity(out,limit,strength)) return false;
     if(FAILED(d->StretchRect(out.surface,nullptr,scene.surface,nullptr,D3DTEXF_NONE)) ||
        !Bind(out,scene.tex) || FAILED(d->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE))) return false;
-    d->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_POINT);
-    d->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_POINT);
+    // Keep linear sampling and use the same post-radiosity snapshot for
+    // all three offset draws and the additive colour filter.
     float u=.5f/width,v=.5f/height;
     if(trails) {
-        DWORD a=D3DCOLOR_ARGB(int(alpha*.8f),255,255,255);
-        if(!Blend(D3DBLEND_SRCALPHA,D3DBLEND_INVSRCALPHA) ||
-           !Quad(width,height,u,v,a,offset,0) ||
-           !Quad(width,height,u,v,a,offset,offset) ||
-           !Quad(width,height,u,v,a,0,offset)) return false;
+        if(!Blend(D3DBLEND_BLENDFACTOR,D3DBLEND_INVBLENDFACTOR) ||
+           !SetBlendFactor(int(alpha*.8f)) ||
+           !Quad(width,height,u,v,0xffffffff,offset,0) ||
+           !Quad(width,height,u,v,0xffffffff,offset,offset) ||
+           !Quad(width,height,u,v,0xffffffff,0,offset)) return false;
     }
     if(colour && (!Blend(D3DBLEND_ONE,D3DBLEND_ONE) || !Quad(width,height,u,v,tint))) return false;
     if(mix>0 && (FAILED(d->SetTexture(0,frames[1-current].tex)) ||
-       !Blend(D3DBLEND_SRCALPHA,D3DBLEND_INVSRCALPHA) ||
-       !Quad(width,height,u,v,D3DCOLOR_ARGB(int(mix*255+.5f),255,255,255)))) return false;
+       !Blend(D3DBLEND_BLENDFACTOR,D3DBLEND_INVBLENDFACTOR) ||
+       !SetBlendFactor(int(mix*255+.5f)) ||
+       !Quad(width,height,u,v,0xffffffff))) return false;
     return SUCCEEDED(d->SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE)) &&
            SUCCEEDED(d->SetFVF(D3DFVF_XYZRHW|D3DFVF_TEX1)) &&
            Draw(target,width,height,Blit,out.tex);

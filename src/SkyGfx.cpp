@@ -73,8 +73,8 @@ struct SavedState {
 struct CPostEffects {
     Device* device=nullptr;
     Raster scene, blur[2], frames[2];
-    enum Pass { Overlay, Blit, Extract, Filter, Add, PassCount };
-    static constexpr UINT blurSize=256;
+    enum Pass { Overlay, Blit, PassCount };
+    static constexpr UINT blurWidth=256, blurHeight=128;
     Shader* shaders[PassCount]{};
     UINT width=0,height=0;
     D3DFORMAT format=D3DFMT_UNKNOWN;
@@ -95,12 +95,12 @@ struct CPostEffects {
         if(ready && device==dev && width==desc.Width && height==desc.Height && format==desc.Format) return true;
         Close();
         device=dev; width=desc.Width; height=desc.Height; format=desc.Format;
-        const DWORD* code[]={Compose,Copy,BrightPass,FilterPass,AddLight};
+        const DWORD* code[]={Compose,Copy};
         static_assert(sizeof(code)/sizeof(*code)==PassCount);
         for(int i=0;i<PassCount;i++)
             if(FAILED(dev->CreatePixelShader(code[i],&shaders[i]))) return false;
         if(!scene.Create(dev,width,height,format)) return false;
-        for(auto& r:blur) if(!r.Create(dev,blurSize,blurSize,D3DFMT_A8R8G8B8)) return false;
+        for(auto& r:blur) if(!r.Create(dev,blurWidth,blurHeight,D3DFMT_A8R8G8B8)) return false;
         for(auto& r:frames) if(!r.Create(dev,width,height,format)) return false;
         ready=true;
         Log("CPostEffects opened %lux%lu, MSAA %d",width,height,int(desc.MultiSampleType));
@@ -146,14 +146,15 @@ struct CPostEffects {
         const bool replacePasses=style==1;
         const int limit=replacePasses ? std::clamp(Read<int>(0x252e510),0,255) : 0;
         const int strength=replacePasses ? std::clamp(Read<int>(0x252e50c),0,255) : 0;
-        float alpha=replacePasses ? Read<float>(0x252e564) : 40.f;
-        float offset=replacePasses ? Read<float>(0x252e568) : 2.f;
+        const float alpha=replacePasses ? Read<float>(0x252e564) : 40.f;
+        const float offset=replacePasses ? Read<float>(0x252e568) : 2.f;
         if(!(alpha>=0 && alpha<=255 && offset>=0 && offset<=32)) return false;
         const bool useHistory=trails && lastStyle==style && !Read<BYTE>(0x1bf1021) && last && now-last<180;
         float mix=useHistory ? history : 0;
         if(replacePasses) {
+            // VCSPC CTimeCycle exposes integer getters even for interpolated floats.
             auto channel=[](int i) { return int(std::clamp(Read<float>(0x252e53c+i*4),0.f,255.f)); };
-            if(!OverlayRender(saved.target,limit,strength,alpha,offset,mix,
+            if(!BlurOverlay(saved.target,limit,strength,int(alpha),int(offset),mix,
                 D3DCOLOR_XRGB(channel(0),channel(1),channel(2)))) return false;
         } else {
             float age=std::clamp(float(now-last)*.03f,0.35f,3.f);
@@ -424,6 +425,15 @@ extern "C" __declspec(dllexport) void VCSPLUGIN_Init(const VCSPLUGIN_Context* ct
     initialized=true;
     enabled=Option("Enabled",1);
     key=Option("ToggleKey",VK_F9,255);
+    char mode[32];
+    GetPrivateProfileStringA("SkyGfx","MaterialPipeline","VCSPC",mode,sizeof mode,files.cfg_path);
+    pipeline.useReferenceMaterials=!_stricmp(mode,"VCSPC");
+    if(!pipeline.useReferenceMaterials && _stricmp(mode,"Leeds"))
+        Log("Unknown MaterialPipeline. Using Leeds.");
+    int size=GetPrivateProfileIntA("SkyGfx","EnvMapSize",256,files.cfg_path);
+    pipeline.mapSize=(size==128 || size==256 || size==512 || size==1024) ? size : 256;
+    Log("MaterialPipeline=%s EnvMapSize=%d Lighting=Native",
+        pipeline.useReferenceMaterials?"VCSPC":"Leeds",pipeline.useReferenceMaterials?pipeline.mapSize:128);
     pipeline.world=Option("WorldPipeline",1);
     pipeline.vehicle=Option("VehiclePipeline",1);
     pipeline.environment=Option("EnvironmentMapping",1);
@@ -440,5 +450,5 @@ extern "C" __declspec(dllexport) void VCSPLUGIN_Init(const VCSPLUGIN_Context* ct
     intensity=Option("Intensity",100,200)*.01f;
     sunScale=Option("SunScale",100,200)*.01f;
     history=Option("History",32,128)/255.f;
-    Log("SkyGfx 0.8.1 x64. Graphics patch %s", Install()?"ready":"disabled");
+    Log("SkyGfx 0.9-native x64. Graphics patch %s", Install()?"ready":"disabled");
 }

@@ -28,6 +28,10 @@ void CheckExecutable(const wchar_t* file) {
     assert(!Install() && !memcmp(game+text,image+text,end-text));
     build=detected;
     const size_t shift=fix ? 0x50 : 0;
+    // DiffuseVS reads the host specColor alpha from c42.y. Verify both
+    // the local assignment and the register upload before the mesh draw.
+    assert(!memcmp(game+0x6c0276+shift,"\xf3\x0f\x10\x40\x0c\xf3\x0f\x11\x44\x0d\x78",11));
+    assert(!memcmp(game+0x6c0414+shift,"\x4c\x8d\x45\x78\xba\x2a\x00\x00\x00",9));
     const size_t last=0x6c34b1+shift;
     game[last]^=1;
     assert(!Install());

@@ -1,5 +1,5 @@
 // librw supplies row vectors, material properties, fog, and the light list.
-// c60/c61 are private to the duration of a mesh draw.
+// c60 through c63 are private to the duration of a mesh draw.
 row_major float4x4 combined : register(c0);
 row_major float3x3 normals : register(c8);
 float4 material : register(c12);
@@ -11,7 +11,8 @@ struct Light { float4 color, position, direction; };
 Light lights[8] : register(c17);
 int4 lightCount : register(i0);
 float3 emissive : register(c41);
-float3 ambient : register(c42);
+float3 ambient : register(c42); // building multiplier
+float4 carParams : register(c42); // native vehicle callback, separate draw
 float4 flags : register(c60); // light, textured, prelit, vertex alpha
 float4 right : register(c61);
 
@@ -55,6 +56,34 @@ Output VehicleVS(float4 pos:POSITION,float3 normal:NORMAL,float2 uv:TEXCOORD0,fl
     o.env=0.5-0.5*float2(dot(n,right.xyz),n.z);
     return o;
 }
+// CarPipe::DiffusePass. The host supplies object ambient in 255ths.
+// Both x64 builds upload the interpolated vehicle specColor alpha to c42.y.
+float4 matCol : register(c62);
+float4 texU : register(c62);
+float4 texV : register(c63);
+Output DiffuseVS(float4 pos:POSITION,float3 normal:NORMAL,float2 uv:TEXCOORD0) {
+    Output o=Transform(pos,uv);
+    float3 n=normalize(mul(normal,normals));
+    float3 c=saturate(ambientLight*(255.0/128.0))*carParams.y*surface.x;
+    [loop] for(int j=0;j<lightCount.x;j++) {
+        int k=j+(int)firstLight;
+        if(j<7 && k<8) {
+            float3 col=j==0 ? float3(1,1,1) : lights[k].color.rgb*carParams.y;
+            c+=saturate(dot(n,-lights[k].direction.xyz))*surface.z*col;
+        }
+    }
+    o.diffuse=float4(saturate(c),1)*matCol;
+    o.env=0.5-0.5*float2(dot(n,right.xyz),n.z);
+    return o;
+}
+Output BuildingVS(float4 pos:POSITION,float2 uv:TEXCOORD0,float4 pre:COLOR0) {
+    float4 st=float4(uv,0,1);
+    Output o=Transform(pos,float2(dot(texU,st),dot(texV,st)));
+    o.diffuse=pre*right;
+    o.diffuse.rgb=o.diffuse.rgb*ambient+emissive*surface.x*(128.0/255.0);
+    o.env.x=flags.y;
+    return o;
+}
 sampler2D baseTexture : register(s0);
 sampler2D envTexture : register(s1);
 float3 fogColor : register(c0);
@@ -62,6 +91,12 @@ float4 factor : register(c4);
 float4 WorldPS(Output i):COLOR {
     float4 c=i.diffuse;
     if(i.env.x>0) c=saturate(c*tex2D(baseTexture,i.uv.xy)*float4(2,2,2,1));
+    return float4(lerp(fogColor,c.rgb,i.uv.z),c.a);
+}
+float4 BuildingPS(Output i):COLOR {
+    float4 c=i.diffuse;
+    if(i.env.x>0) c*=tex2D(baseTexture,i.uv.xy);
+    c=saturate(c*(255.0/128.0));
     return float4(lerp(fogColor,c.rgb,i.uv.z),c.a);
 }
 float4 VehiclePS(Output i):COLOR {

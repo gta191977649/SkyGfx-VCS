@@ -54,6 +54,23 @@ void Check(int value,int expected,int tolerance=0) {
     fflush(stdout);
     assert(abs(value-expected)<=tolerance);
 }
+void CheckReflections() {
+    for(int size:{128,256,512,1024}) {
+        assert(pipeline.Open(dev));
+        auto& buffer=pipeline.buffer;
+        assert(buffer.BeginUpdate(dev,size,D3DCOLOR_XRGB(12,34,56)));
+        D3DVIEWPORT9 vp{};
+        assert(SUCCEEDED(dev->GetViewport(&vp)) && vp.Width==UINT(size) && vp.Height==UINT(size));
+        buffer.EndUpdate(dev);
+        assert(SUCCEEDED(dev->GetViewport(&vp)) && vp.Width==w && vp.Height==h);
+        assert(Pixel(buffer.color.surface,size-1,size-1)==56);
+        Surface* current=nullptr;
+        assert(SUCCEEDED(dev->GetRenderTarget(0,&current)) && current==back);
+        Release(current);
+        Reset();
+        assert(!buffer.color.tex && !buffer.depth);
+    }
+}
 int main() {
     GetFullPathNameA("build\\test-render.log",MAX_PATH,files.log_path,nullptr);
     std::vector<BYTE> memory(0x2609000);
@@ -68,6 +85,7 @@ int main() {
     assert(SUCCEEDED(api->CreateDevice(D3DADAPTER_DEFAULT,D3DDEVTYPE_HAL,window,
         D3DCREATE_HARDWARE_VERTEXPROCESSING,&pp,&dev)));
     Reset();
+    CheckReflections();
     assert(pipeline.Open(dev));
     Field<int>(game,0x252e510)=101;
     Field<int>(game,0x252e50c)=32;
@@ -75,38 +93,32 @@ int main() {
     printf("threshold and additive passes (actual/expected)");
     Frame(40); Check(Pixel(back),40); Check(Pixel(post.blur[0].surface),0);
     Frame(120); Check(Pixel(post.blur[0].surface),70); Check(Pixel(back),190,1);
-    // One white column. Sample each intermediate buffer to distinguish
-    // axis from diagonal taps and per-tap truncation from rounded sums.
-    filterPasses=1;
-    Frame(0,1,100);
-    Check(Pixel(post.blur[1].surface,99,64),30);
-    Check(Pixel(post.blur[1].surface,100,64),60);
-    filterPasses=2;
-    Frame(0,1,100);
-    Check(Pixel(post.blur[0].surface,98,64),8);
-    Check(Pixel(post.blur[0].surface,100,64),16);
-    filterPasses=4;
-    Frame(0,1,100);
-    Check(Pixel(back,99,64),2);
-    Check(Pixel(back,70,64),0);
-    Check(Pixel(back,100,64),255);
-    // Weather 4 at 04:19. Flat light on a vehicle must not accumulate
-    // the extra three contributions of a connected triangle strip.
+    // A flat field exercises all seven spans in each indexed draw,
+    // including each 8-bit blend before the following contribution.
     Field<int>(game,0x252e510)=126;
     Field<int>(game,0x252e50c)=44;
     for(int grey:{61,62,63,122,139,180,215,255}) {
-        Frame(grey);
-        int filtered=std::max(0,grey-62);
-        for(int i=0;i<4;i++) filtered=4*((filtered*19)>>7);
-        Check(Pixel(post.blur[0].surface,128,200),filtered);
-        Check(Pixel(back),std::min(255,grey+((filtered*176)>>7)));
+        int filtered=std::max(0,grey-63);
+        for(filterPasses=1;filterPasses<=4;filterPasses++) {
+            Frame(grey);
+            filtered=7*((filtered*36+127)/255);
+            Check(Pixel(post.blur[filterPasses&1].surface,128,64),filtered);
+            Check(Pixel(back),std::min(255,grey+2*((filtered*176+127)/255)),2);
+        }
     }
+    filterPasses=4;
+    Frame(0,1,100);
+    assert(Pixel(back,99,64)>0 && Pixel(back,70,64)==0 && Pixel(back,100,64)==255);
+    renderPasses=1;
+    Frame(139); int single=Pixel(back);
+    renderPasses=2;
+    Frame(139); Check(Pixel(back),139+2*(single-139),1);
     renderPasses=0;
     Frame(180); Check(Pixel(back),180);
     renderPasses=2;
     Field<int>(game,0x252e50c)=0;
     Frame(180); Check(Pixel(back),180);
-    printf("\ncolour and fractional offsets");
+    printf("\ncolour and integer timecycle getters");
     bloom=false; colour=true;
     Field<float>(game,0x252e544)=128;
     Frame(100); Check(Pixel(back),150,1);
@@ -114,8 +126,10 @@ int main() {
     Field<float>(game,0x252e564)=100;
     Field<float>(game,0x252e568)=2.75f;
     Frame(0,1,100);
-    Check(Pixel(back,102,64),0);
-    Check(Pixel(back,103,64),92,2);
+    Check(Pixel(back,102,64),92,2);
+    Check(Pixel(back,103,64),0);
+    Field<float>(game,0x252e564)=38.99f;
+    Frame(0,1,100); Check(Pixel(back,102,64),50,1);
     Field<float>(game,0x252e564)=0;
     history=32.f/255;
     printf("\nhistory at simulated 30/60/120 fps, native override, style switch and reset");

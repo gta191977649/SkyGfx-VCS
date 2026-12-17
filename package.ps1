@@ -18,6 +18,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $files = [ordered]@{
     'plugins/SkyGfx.dll' = "$PSScriptRoot\dist\SkyGfx.dll"
     'readme.txt' = "$PSScriptRoot\packaging\readme.txt"
+    'LICENSE-VCSPC.txt' = "$PSScriptRoot\packaging\LICENSE-VCSPC.txt"
     'LICENSE-PluginLoader.txt' = "$PSScriptRoot\third_party\gtavcs20-plugin-loader\LICENSE"
 }
 foreach ($variant in 'Plugin','Full') {
@@ -25,7 +26,7 @@ foreach ($variant in 'Plugin','Full') {
         $files['LICENSE-mpg123.txt'] = "$PSScriptRoot\packaging\LICENSE-mpg123.txt"
         foreach ($name in $hashes.Keys) { $files[$name] = Join-Path $LoaderDirectory $name }
     }
-    $path = "$PSScriptRoot\dist\SkyGfx-VCS-v0.8.1-$variant-x64.zip"
+    $path = "$PSScriptRoot\dist\SkyGfx-VCS-v0.9-$variant-x64.zip"
     $temp = "$path.$([guid]::NewGuid()).tmp"
     try {
         $zip = [IO.Compression.ZipFile]::Open($temp, 'Create')
