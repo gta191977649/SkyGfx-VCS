@@ -103,6 +103,11 @@ float4 VehiclePS(Output i):COLOR {
     float4 c=i.diffuse*tex2D(baseTexture,i.uv.xy)*factor;
     return float4(lerp(fogColor,c.rgb,i.uv.z),c.a);
 }
+float4 VehiclePremultipliedPS(Output i):COLOR {
+    float4 c=VehiclePS(i);
+    // Fog is part of the source colour and must respect coverage too.
+    return float4(c.rgb*c.a,c.a);
+}
 float4 ReflectionPS(Output i):COLOR {
     float4 c=tex2D(envTexture,i.env);
     return float4(c.rgb,c.a*factor.a);

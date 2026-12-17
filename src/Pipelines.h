@@ -68,7 +68,7 @@ struct CRenderer {
     IDirect3DVertexShader9 *building=nullptr,*car=nullptr;
     IDirect3DVertexShader9 *diffuse=nullptr,*prelit=nullptr;
     Shader *modulate=nullptr;
-    Shader *base=nullptr,*paint=nullptr,*reflection=nullptr;
+    Shader *base=nullptr,*paint=nullptr,*premultiplied=nullptr,*reflection=nullptr;
     unsigned buildings=0,cars=0,reflections=0,maps=0,matFX=0;
     bool failed=false;
     void Close() {
@@ -76,6 +76,7 @@ struct CRenderer {
         redirected=false;
         Release(diffuse); Release(prelit); Release(modulate);
         Release(building); Release(car); Release(base); Release(paint); Release(reflection);
+        Release(premultiplied);
         device=nullptr;
         valid=failed=false;
     }
@@ -91,11 +92,23 @@ struct CRenderer {
                FAILED(d->CreatePixelShader(BuildingPS,&modulate)) ||
                FAILED(d->CreatePixelShader(WorldPS,&base)) ||
                FAILED(d->CreatePixelShader(VehiclePS,&paint)) ||
+               FAILED(d->CreatePixelShader(VehiclePremultipliedPS,&premultiplied)) ||
                FAILED(d->CreatePixelShader(ReflectionPS,&reflection));
         if(failed) Log("Material shaders unavailable. Using native materials.");
         return !failed;
     }
     static void Draw(BYTE* header,BYTE* mesh) { Call(0x3aaa7b,header,mesh); }
+
+    Shader* VehicleShader(BYTE* mat) {
+        // The host enables blending inside Draw. Its factors are already set
+        // here. Untextured glass supplies straight material RGB and alpha.
+        if(mat[11]==255 || Field<void*>(mat,0)) return paint;
+        DWORD src=0,dst=0;
+        if(SUCCEEDED(device->GetRenderState(D3DRS_SRCBLEND,&src)) && src==D3DBLEND_ONE &&
+           SUCCEEDED(device->GetRenderState(D3DRS_DESTBLEND,&dst)) && dst==D3DBLEND_INVSRCALPHA)
+            return premultiplied;
+        return paint;
+    }
 
     // The native vehicle callback binds the reflection texture to s1. Use
     // only the MatFX environment coefficient, never Neo specular strength.
@@ -216,7 +229,7 @@ struct CRenderer {
         }
         d->SetVertexShaderConstantF(60,params,registers);
         d->SetVertexShader(isCar ? (reference?diffuse:car) : (reference?prelit:building));
-        d->SetPixelShader(isCar ? paint : (reference?modulate:base));
+        d->SetPixelShader(isCar ? VehicleShader(mat) : (reference?modulate:base));
         Draw(header,mesh);
         if(isCar && valid && environment && !reflecting && (flags&0x20)) {
             if(reference) EnvMapPass(atomic,header,mesh);

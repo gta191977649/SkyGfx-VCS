@@ -54,6 +54,56 @@ void Check(int value,int expected,int tolerance=0) {
     fflush(stdout);
     assert(abs(value-expected)<=tolerance);
 }
+void CheckVehicleAlpha() {
+    assert(pipeline.Open(dev));
+    alignas(void*) BYTE mat[16]{};
+    mat[11]=76;
+    dev->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA);
+    dev->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_ONE);
+    assert(pipeline.VehicleShader(mat)==pipeline.premultiplied);
+    Field<void*>(mat,0)=dev;
+    assert(pipeline.VehicleShader(mat)==pipeline.paint);
+    Field<void*>(mat,0)=nullptr;
+    dev->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_ONE);
+    assert(pipeline.VehicleShader(mat)==pipeline.paint);
+    dev->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA);
+    dev->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);
+    dev->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE);
+    dev->SetFVF(D3DFVF_XYZRHW|D3DFVF_DIFFUSE|D3DFVF_TEX1|D3DFVF_TEXCOORDSIZE3(0));
+    // librw binds a white fallback texture for untextured material draws.
+    IDirect3DTexture9* tex=nullptr;
+    assert(SUCCEEDED(dev->CreateTexture(1,1,1,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,&tex,nullptr)));
+    D3DLOCKED_RECT lock{};
+    assert(SUCCEEDED(tex->LockRect(0,&lock,nullptr,0)));
+    *static_cast<DWORD*>(lock.pBits)=0xffffffff;
+    tex->UnlockRect(0);
+    dev->SetTexture(0,tex);
+    const float white[4]={1,1,1,1};
+    dev->SetPixelShaderConstantF(4,white,1);
+    printf("vehicle glass, straight and premultiplied blending");
+    for(int src:{D3DBLEND_ONE,D3DBLEND_SRCALPHA}) {
+        dev->SetRenderState(D3DRS_SRCBLEND,src);
+        for(int alpha:{0,76,101,255}) {
+            mat[11]=BYTE(alpha);
+            auto shader=pipeline.VehicleShader(mat);
+            if(alpha==255 || src==D3DBLEND_SRCALPHA) assert(shader==pipeline.paint);
+            DWORD glass=D3DCOLOR_ARGB(alpha,102,182,194);
+            struct Vertex {float x,y,z,rhw; DWORD color; float u,v,fog;};
+            Vertex quad[]={{0,0,0,1,glass,0,0,1},{16,0,0,1,glass,0,0,1},
+                           {0,16,0,1,glass,0,0,1},{16,16,0,1,glass,0,0,1}};
+            assert(SUCCEEDED(dev->ColorFill(back,nullptr,D3DCOLOR_XRGB(30,30,30))));
+            assert(SUCCEEDED(dev->BeginScene()));
+            assert(SUCCEEDED(dev->SetPixelShader(shader)));
+            assert(SUCCEEDED(dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,quad,sizeof(Vertex))));
+            assert(SUCCEEDED(dev->EndScene()));
+            Check(Pixel(back,8,8),(194*alpha+30*(255-alpha)+127)/255,1);
+        }
+    }
+    dev->SetTexture(0,nullptr);
+    Release(tex);
+    printf("\n");
+    Reset();
+}
 void CheckReflections() {
     for(int size:{128,256,512,1024}) {
         assert(pipeline.Open(dev));
@@ -85,6 +135,7 @@ int main() {
     assert(SUCCEEDED(api->CreateDevice(D3DADAPTER_DEFAULT,D3DDEVTYPE_HAL,window,
         D3DCREATE_HARDWARE_VERTEXPROCESSING,&pp,&dev)));
     Reset();
+    CheckVehicleAlpha();
     CheckReflections();
     assert(pipeline.Open(dev));
     Field<int>(game,0x252e510)=101;

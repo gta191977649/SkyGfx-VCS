@@ -450,5 +450,5 @@ extern "C" __declspec(dllexport) void VCSPLUGIN_Init(const VCSPLUGIN_Context* ct
     intensity=Option("Intensity",100,200)*.01f;
     sunScale=Option("SunScale",100,200)*.01f;
     history=Option("History",32,128)/255.f;
-    Log("SkyGfx 0.9-native x64. Graphics patch %s", Install()?"ready":"disabled");
+    Log("SkyGfx 0.9.1 x64. Graphics patch %s", Install()?"ready":"disabled");
 }

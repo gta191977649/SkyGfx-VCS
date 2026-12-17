@@ -1,4 +1,4 @@
-# SkyGfx v0.9 rendering notes
+# SkyGfx v0.9.1 rendering notes
 
 Leeds reference [aap/skygfx_vc bfc5ab4](https://github.com/aap/skygfx_vc/tree/bfc5ab4). Scope is the VCS path in the supplied x64 anniversary builds. The port targets Direct3D 9 and librw. It does not claim pixel identity with a PS2 or with the reference mod running on Vice City assets.
 
@@ -18,6 +18,9 @@ Vehicle brightness can differ from VCSPC, particularly in fog.
   contributes its cosine. Object ambient uses the 255/128 conversion and clamp
   from SetLightsWithTimeOfDayColour. Specular alpha scales ambient and up to
   six additional directional lights. Multiply the saturated result by paint.
+* Both material pipelines premultiply the fogged RGB of untextured translucent
+  vehicle materials when the host uses ONE and INVSRCALPHA. This fixes
+  overexposed windows while preserving the original alpha.
 * EnvMapPass runs after the base meshes of an atomic. It accepts MatFX ENVMAP
   and uses half the floating-point material coefficient, or full strength
   for chrome cars. The camera renders the sky, horizon, buildings and four
