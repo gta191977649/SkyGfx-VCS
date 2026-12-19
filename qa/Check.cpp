@@ -37,8 +37,78 @@ void CheckText(const char* root,int language,const char* file) {
     assert(checked==2 && raw==unchanged);
     printf("%s label and option checks OK\n",file);
 }
+void CheckYCbCrConfig() {
+    const std::string defaults(reinterpret_cast<const char*>(defaultConfig),sizeof defaultConfig);
+    assert(defaults.find("\nYCbCrCorrectio=1")!=std::string::npos);
+    assert(defaults.find("\nStudioRange=")==std::string::npos);
+    char dir[MAX_PATH]{};
+    assert(GetTempPathA(MAX_PATH,dir));
+    assert(GetTempFileNameA(dir,"sgx",0,files.cfg_path));
+    auto set=[](const char* key,const char* value){
+        assert(WritePrivateProfileStringA("SkyGfx",key,value,files.cfg_path));
+    };
+    assert(ReadYCbCrCorrection());
+    set("StudioRange","0");
+    assert(!ReadYCbCrCorrection());
+    set("YCbCrCorrection","1");
+    assert(ReadYCbCrCorrection());
+    set("YCbCrCorrectio","0");
+    assert(!ReadYCbCrCorrection());
+    set("YCbCrCorrection","0");
+    set("YCbCrCorrectio","1");
+    assert(ReadYCbCrCorrection());
+    assert(DeleteFileA(files.cfg_path));
+    puts("YCbCr default, overrides and legacy settings OK");
+}
+void CheckBrightness() {
+    constexpr int alpha[]={141,96,50,4,0,0,0,0,0};
+    CBrightness b;
+    assert(b.Value()==288 && b.Position()==.5f);
+    for(int i=0;i<5;i++) b=b.Adjust(-1);
+    for(int i=0;i<=8;i++) {
+        assert(b.Value()==140+i*37 && b.Position()==i/8.f);
+        assert(CBrightness::Fade(b.Value(),{},false).a==alpha[i]);
+        b=b.Adjust(1);
+    }
+    assert(b.Value()==436);
+    auto fade=CBrightness::Fade(140,{240,120,60,140},false);
+    assert(fade.r==131 && fade.g==65 && fade.b==32 && fade.a==237);
+    assert(CBrightness::Fade(256,{255,255,255,255},true).a==0);
+    assert(CBrightness::Fade(436,{0,0,0,255},false).a==255);
+    assert(CBrightness::Overlay(251)==121 && CBrightness::Overlay(288)==198);
+    float w[]={54/255.f,42/255.f,26/255.f},o[]={101/255.f,97/255.f,91/255.f},d[]={1,1,1};
+    CBrightness::SetLightsWithTimeOfDayColour(256,w,o,d);
+    assert(w[0]==54/255.f && o[0]==101/255.f && d[0]==1);
+    CBrightness::SetLightsWithTimeOfDayColour(288,w,o,d);
+    assert(int(w[0]*255)==66 && int(o[0]*255)==116 && int(d[0]*255)==76);
+    CBrightness::SetLightsWithTimeOfDayColour(436,w,o,d);
+    assert(int(w[0]*255)==149 && int(o[0]*255)==214 && d[0]==1.f);
+    const int peaks[]={0,0,1};
+    assert(VehicleLighting::FindLight(2,peaks,0,0,0)==2);
+    assert(VehicleLighting::FindLight(3,peaks,.9f,.4f,.7f)==-1);
+    assert(VehicleLighting::FindLight(3,peaks,.9f,1.f,.7f)==0);
+    puts("Brightness steps, fade, ambient and local light selection OK");
+}
 int main(int argc,char** argv) {
+    CheckBrightness();
     assert(argc==2);
+    for(int hour=0;hour<24;hour++) {
+        auto sun=TimeCycle::SunDirection(hour,0,0);
+        auto mirror=TimeCycle::SunDirection(24-hour,0,0);
+        assert(std::abs(sun.x+mirror.x)<0.00001f && std::abs(sun.z-mirror.z)<0.00001f);
+    }
+    auto sun=TimeCycle::SunDirection(8,23,0);
+    const float length=std::sqrt(sun.x*sun.x+sun.y*sun.y+sun.z*sun.z);
+    assert(std::abs(sun.x/length-.6177f)<.002f && std::abs(sun.z/length-.4482f)<.002f);
+    assert(TimeCycle::SunDirection(5,0,0).z>0 && TimeCycle::SunDirection(19,0,0).z>0);
+    assert(TimeCycle::SunDirection(4,0,0).z<0 && TimeCycle::SunDirection(20,0,0).z<0);
+    assert(VehicleLighting::ReflectionPhase(0,0)==64);
+    assert(VehicleLighting::ReflectionPhase(1,0)==32);
+    assert(VehicleLighting::ReflectionPhase(-1,0)==96);
+    assert(VehicleLighting::ReflectionAlpha(.3f)==19.f/128);
+    assert(VehicleLighting::ReflectionAlpha(3.f)==127.f/128);
+    puts("Sun path, reflection phase and GS FIX checks OK");
+    CheckYCbCrConfig();
     const char* languages[]={"american","french","german","italian","spanish",nullptr,
         "russian","ukrainian","czech",nullptr,nullptr,"chinese","persian","portuguese"};
     for(int i=0;i<14;i++) if(languages[i]) CheckText(argv[1],i,languages[i]);
@@ -65,12 +135,46 @@ int main(int argc,char** argv) {
         for(int state:{0,1,0,1}){
             post.last=47;
             ChangeTrails(1-state,state);
+            for(bool calibrated:{false,true}) {
+                assert(CBuildingPipeline::IsEnabled(style,true,enabled,calibrated)==
+                       (style==1 && (calibrated || state)));
+                assert(!CBuildingPipeline::IsEnabled(style,false,enabled,calibrated));
+            }
             assert(FullPipeline()==(style==1 && state));
             assert(!post.last && enabled==state && toggleValue==state &&
                    selectTrails->displayed==state && selectTrails->saved==state &&
                    Option("Enabled",1-state)==state);
             assert(game[0x19b6654]==style && Read<int>(0xcaf9f0)==style);
         }
+    }
+    // The fourth menu entry must never reach the host serializer.
+    static unsigned calls=0;
+    for(bool restore:{false,true}) {
+        CVisualStyle custom;
+        int8_t native=restore ? 2 : 1;
+        const char* names[]={"FED_PSP","FED_PS2","FED_PC"};
+        CCFOSelect option{};
+        option.value=&native;
+        option.texts=names;
+        option.change=[](int8_t old,int8_t next) {
+            assert(old>=0 && old<=2 && next>=0 && next<=2 && old!=next);
+            ++calls;
+        };
+        option.count=2;
+        assert(!custom.Attach(option,restore,ChangeVisualStyle));
+        option.count=3;
+        assert(custom.Attach(option,restore,ChangeVisualStyle));
+        assert(custom.Selected()==restore && native==1 && option.count==4);
+        assert(*option.value==(restore ? 3 : 1) && !strcmp(option.texts[3],"SGX_PS2"));
+        calls=0;
+        custom.Change(3);
+        assert(custom.Selected() && native==1 && !calls);
+        custom.Change(1);
+        assert(!custom.Selected() && native==1 && !calls);
+        custom.Change(0);
+        custom.Change(2);
+        custom.Change(3);
+        assert(custom.Selected() && native==1 && calls==3);
     }
     puts("Independent styles, ON/OFF menu state, history reset, CFG persistence OK");
 }

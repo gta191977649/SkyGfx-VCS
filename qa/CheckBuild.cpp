@@ -28,6 +28,29 @@ void CheckExecutable(const wchar_t* file) {
     assert(!Install() && !memcmp(game+text,image+text,end-text));
     build=detected;
     const size_t shift=fix ? 0x50 : 0;
+    const size_t sunUpdate=fix ? 0x856f0c : 0x856eac;
+    const size_t skin=fix ? 0x974781 : 0x974721;
+    const size_t adjust=fix ? 0x600b5c : 0x600b2c;
+    const size_t lamp=fix ? 0x81a287 : 0x81a227;
+    const size_t fade=0x699fbe + shift;
+    for(auto site:{skin,sunUpdate,adjust,lamp,fade}) {
+        game[site]^=1;
+        assert(!Install());
+        game[site]^=1;
+        assert(!memcmp(game+text,image+text,end-text));
+    }
+    using Skin=CPedPipeline;
+    assert(Skin::Program::Hash(image+0xbc3ac0,Skin::ambientBytes)==Skin::ambientHash);
+    assert(Skin::Program::Hash(image+0xbc1c90,Skin::textureBytes)==Skin::textureHash);
+    for(int j=0;j<2;j++) {
+        DWORD tokens[0xb14/4]{};
+        const auto& program=CPedPipeline::programs[j];
+        memcpy(tokens,image+(j ? 0xbc4730 : 0xbc3ee0),program.bytes);
+        tokens[1]^=1;
+        assert(!program.FirstBone(tokens,program.bytes));
+        tokens[1]^=1;
+        assert(program.FirstBone(tokens,program.bytes));
+    }
     // DiffuseVS reads the host specColor alpha from c42.y. Verify both
     // the local assignment and the register upload before the mesh draw.
     assert(!memcmp(game+0x6c0276+shift,"\xf3\x0f\x10\x40\x0c\xf3\x0f\x11\x44\x0d\x78",11));
@@ -37,18 +60,31 @@ void CheckExecutable(const wchar_t* file) {
     assert(!Install());
     game[last]^=1;
     assert(!memcmp(game+text,image+text,end-text));
-    for(size_t site:{0x69af17+shift,0x6c048b+shift,0x6c0aaf+shift}) {
+    for(size_t site:{0x69af17+shift,0x6c048b+shift,0x6c0aaf+shift,0x6c4906+shift,0x6c492c+shift}) {
         game[site]^=1;
         assert(!Install());
         game[site]^=1;
         assert(!memcmp(game+text,image+text,end-text));
     }
     assert(Install());
+    assert(Read<uintptr_t>(adjust+8)==uintptr_t(BrightnessHooks::Adjust));
+    assert(adjust+23+Read<int32_t>(adjust+19)==(fix ? 0x601157 : 0x601127));
+    assert(fade+20+Read<int32_t>(fade+16)==0x69a232+shift);
+    assert(Read<uintptr_t>(lamp+2)==uintptr_t(AddAnExtraDirectionalLight));
+    assert(Read<uintptr_t>(sunUpdate+2)==uintptr_t(UpdateSunDirection));
+    assert(Read<uintptr_t>(skin+5)==uintptr_t(RenderPed));
     for(size_t site:{0x6c048b+shift,0x6c0aaf+shift}) {
         assert(!memcmp(game+site,"\x48\x89\xe9\x48\xb8",5));
         assert(Read<uintptr_t>(site+5)==(site==0x6c048b+shift ?
             uintptr_t(RenderVehicle):uintptr_t(RenderBuilding)));
     }
+    for(size_t site:{0x6c4906+shift,0x6c492c+shift}) {
+        assert(Read<uintptr_t>(site+2)==uintptr_t(SetColourCorrection));
+    }
+    const size_t present=fix?0x965701:0x9656a1;
+    const size_t radar=fix?0x6530c8:0x653098;
+    assert(Read<uintptr_t>(present+2)==uintptr_t(Present));
+    assert(Read<uintptr_t>(radar+8)==uintptr_t(DrawRadarSection));
     const size_t ps2=0x6c33d8+shift, resume=0x6c342b+shift;
     assert(ps2+16+Read<int8_t>(ps2+15)==resume);
     assert(ps2+23+Read<int32_t>(ps2+18)==0xcaf9f5);

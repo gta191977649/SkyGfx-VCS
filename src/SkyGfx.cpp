@@ -1,15 +1,20 @@
 #include "Game.h"
+#include "PostEffects.h"
+#include "BuildingPipeline.h"
+#include "VisualStyle.h"
+#include "Brightness.h"
+#include "LightEffects.h"
+#include "ColourCorrection.h"
+#include "Radar.h"
+#include "Sun.h"
+#include "PedPipeline.h"
+#include "VehicleLighting.h"
 #include <cmath>
 #include <algorithm>
 #include "Shaders.h"
 #include "Defaults.h"
 
 namespace {
-using Device = IDirect3DDevice9;
-using Surface = IDirect3DSurface9;
-using Texture = IDirect3DTexture9;
-using Shader = IDirect3DPixelShader9;
-
 bool enabled, sun, bloom, trails, colour;
 int key,filterPasses,renderPasses;
 float sunScale, intensity, history;
@@ -39,144 +44,77 @@ bool PrepareConfig() {
 int Option(const char* name,int fallback,int max=1) {
     return vcs_cfg_get_int(files.cfg_path,"SkyGfx",name,fallback,0,max);
 }
-struct Raster {
-    Texture* tex=nullptr;
-    Surface* surface=nullptr;
-    bool Create(Device* dev, UINT w, UINT h, D3DFORMAT format) {
-        return SUCCEEDED(dev->CreateTexture(w,h,1,D3DUSAGE_RENDERTARGET,format,D3DPOOL_DEFAULT,&tex,nullptr))
-            && SUCCEEDED(tex->GetSurfaceLevel(0,&surface));
-    }
-    void Close() { Release(surface); Release(tex); }
-};
-struct SavedState {
-    Device* dev;
-    IDirect3DStateBlock9* state=nullptr;
-    Surface *target=nullptr, *depth=nullptr;
-    D3DVIEWPORT9 viewport{};
-    explicit SavedState(Device* d):dev(d){}
-    bool Save() {
-        if (FAILED(dev->GetRenderTarget(0,&target)) || FAILED(dev->GetViewport(&viewport))) return false;
-        HRESULT hr=dev->GetDepthStencilSurface(&depth);
-        if (FAILED(hr) && hr!=D3DERR_NOTFOUND) return false;
-        return SUCCEEDED(dev->CreateStateBlock(D3DSBT_ALL,&state));
-    }
-    ~SavedState() {
-        if(state) {
-            dev->SetRenderTarget(0,target);
-            dev->SetDepthStencilSurface(depth);
-            state->Apply();
-            dev->SetViewport(&viewport);
+bool ReadYCbCrCorrection() {
+    // Prefer the shipped key. Keep the full spelling and old configs readable.
+    const int legacy=Option("StudioRange",1);
+    return Option("YCbCrCorrectio",Option("YCbCrCorrection",legacy))!=0;
+}
+CVisualStyle visualStyle;
+CBrightness brightness;
+CLightEffects lightEffects;
+CPedPipeline pedestrians;
+CColourCorrection display;
+bool startupStyle=false,yCbCrCorrection=true;
+bool SelectedForOutput() {
+    return yCbCrCorrection && (startupStyle || visualStyle.Selected());
+}
+int DrawRadarSection(int count) {
+    auto vertices=reinterpret_cast<CRadar::Vertex*(*)()>(game+0x3ae33d)();
+    return CRadar::DrawRadarSection(vertices,count,visualStyle.Selected(),
+        reinterpret_cast<CRadar::SetState>(game+0x3b18e4),
+        reinterpret_cast<CRadar::Draw>(game+0x3a9365));
+}
+// Hook the actual device call, leaving the earlier WindowTools capture point alone.
+HRESULT Present(Device*,const RECT* src,const RECT* dst,HWND window,const RGNDATA* dirty) {
+    auto device=Read<Device*>(0x2561368);
+    // Brightness belongs to the scene. Keep the frontend independent of
+    // the slider, including when changing it on the Display page.
+    if(SelectedForOutput()) {
+        static ULONGLONG retry=0;
+        if(GetTickCount64()>=retry) {
+            using Output=CColourCorrection::Output;
+            if(!display.DrawFinalEffects(device,Output::FullRange)) {
+                display.Close();
+                retry=GetTickCount64()+5000;
+                Log("Display pass unavailable. Passing through native output.");
+            } else {
+                static bool logged=false;
+                if(!logged) Log("Display correction active before Present.");
+                logged=true;
+            }
         }
-        Release(state); Release(depth); Release(target);
     }
-};
-struct CPostEffects {
-    Device* device=nullptr;
-    Raster scene, blur[2], frames[2];
-    enum Pass { Overlay, Blit, PassCount };
-    static constexpr UINT blurWidth=256, blurHeight=128;
-    Shader* shaders[PassCount]{};
-    UINT width=0,height=0;
-    D3DFORMAT format=D3DFMT_UNKNOWN;
-    int current=0;
-    int lastStyle=-1;
-    ULONGLONG last=0;
-    bool ready=false;
-    void Close() {
-        for(auto& s:shaders) Release(s);
-        scene.Close();
-        for(auto& r:blur) r.Close();
-        for(auto& r:frames) r.Close();
-        device=nullptr;
-        last=0;
-        ready=false;
+    return device->Present(src,dst,window,dirty);
+}
+CPostEffects post;
+using RadiosityMode=CPostEffects::RadiosityMode;
+RadiosityMode selectedRadiosity=RadiosityMode::SkyGfx;
+CTimeCycle GetCurrentColours(bool calibrated=false) {
+    CTimeCycle values{};
+    values.limit=std::clamp(Read<int>(0x252e510),0,255);
+    values.strength=std::clamp(Read<int>(0x252e50c),0,255);
+    values.sunSize=Read<float>(0x252e4ec);
+    values.blur=Read<float>(0x252e564);
+    values.offset=Read<float>(0x252e568);
+    // Use the engine's interpolation weights for the current frame,
+    // including both sides of an interior fade. Never edit its tables.
+    if(calibrated && Read<float>(0x252e578)>0.f) {
+        values.ApplyWeatherBlur(Read<BYTE>(0x19a7c7c),Read<short>(0x2546e64),Read<short>(0x2546e68),
+            reinterpret_cast<const float*>(game+0x2538fc0),
+            *reinterpret_cast<const CTimeCycle::Table*>(game+0x252de80),
+            *reinterpret_cast<const CTimeCycle::Table*>(game+0x252e180));
     }
-    bool Open(Device* dev,const D3DSURFACE_DESC& desc) {
-        if(ready && device==dev && width==desc.Width && height==desc.Height && format==desc.Format) return true;
-        Close();
-        device=dev; width=desc.Width; height=desc.Height; format=desc.Format;
-        const DWORD* code[]={Compose,Copy};
-        static_assert(sizeof(code)/sizeof(*code)==PassCount);
-        for(int i=0;i<PassCount;i++)
-            if(FAILED(dev->CreatePixelShader(code[i],&shaders[i]))) return false;
-        if(!scene.Create(dev,width,height,format)) return false;
-        for(auto& r:blur) if(!r.Create(dev,blurWidth,blurHeight,D3DFMT_A8R8G8B8)) return false;
-        for(auto& r:frames) if(!r.Create(dev,width,height,format)) return false;
-        ready=true;
-        Log("CPostEffects opened %lux%lu, MSAA %d",width,height,int(desc.MultiSampleType));
-        return true;
-    }
-    bool Draw(Surface* target,UINT w,UINT h,Pass pass,Texture* src,Texture* prior=nullptr) {
-        struct Vertex {float x,y,z,rhw,u,v;};
-        const float x=w-.5f,y=h-.5f;
-        Vertex vertices[]={{-.5f,-.5f,0,1,0,0},{x,-.5f,0,1,1,0},{-.5f,y,0,1,0,1},{x,y,0,1,1,1}};
-        for(int i=0;i<3;i++) device->SetTexture(i,nullptr);
-        return SUCCEEDED(device->SetRenderTarget(0,target))
-            && SUCCEEDED(device->SetTexture(0,src))
-            && SUCCEEDED(device->SetTexture(2,prior))
-            && SUCCEEDED(device->SetPixelShader(shaders[pass]))
-            && SUCCEEDED(device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,vertices,sizeof(Vertex)));
-    }
-#include "Blur.h"
-    bool Render(Device* d,int style) {
-        SavedState saved(d);
-        D3DSURFACE_DESC desc{};
-        if(!saved.Save() || FAILED(saved.target->GetDesc(&desc)) || !Open(d,desc)) return false;
-        if(style!=1 && FAILED(d->StretchRect(saved.target,nullptr,scene.surface,nullptr,D3DTEXF_NONE))) return false;
-        if(FAILED(d->SetDepthStencilSurface(nullptr)) || FAILED(d->SetVertexShader(nullptr)) ||
-           FAILED(d->SetFVF(D3DFVF_XYZRHW|D3DFVF_TEX1))) return false;
-        for(auto state:{D3DRS_ZENABLE,D3DRS_ZWRITEENABLE,D3DRS_ALPHATESTENABLE,D3DRS_ALPHABLENDENABLE,
-                        D3DRS_SCISSORTESTENABLE,D3DRS_STENCILENABLE,D3DRS_FOGENABLE,D3DRS_SRGBWRITEENABLE,
-                        D3DRS_LIGHTING,D3DRS_CLIPPLANEENABLE})
-            d->SetRenderState(state,0);
-        d->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE);
-        d->SetRenderState(D3DRS_COLORWRITEENABLE,15);
-        for(int i=0;i<3;i++) {
-            d->SetSamplerState(i,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP);
-            d->SetSamplerState(i,D3DSAMP_ADDRESSV,D3DTADDRESS_CLAMP);
-            d->SetSamplerState(i,D3DSAMP_MINFILTER,D3DTEXF_LINEAR);
-            d->SetSamplerState(i,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR);
-            d->SetSamplerState(i,D3DSAMP_MIPFILTER,D3DTEXF_NONE);
-            d->SetSamplerState(i,D3DSAMP_SRGBTEXTURE,FALSE);
-        }
-        const auto now=GetTickCount64();
-        // Only the PS2 branch replaces the native colour and radiosity passes.
-        // Other styles already rendered their own colours. The PSP timecycle
-        // lacks the extra blur columns, so use a fixed two-pixel overlay.
-        const bool replacePasses=style==1;
-        const int limit=replacePasses ? std::clamp(Read<int>(0x252e510),0,255) : 0;
-        const int strength=replacePasses ? std::clamp(Read<int>(0x252e50c),0,255) : 0;
-        const float alpha=replacePasses ? Read<float>(0x252e564) : 40.f;
-        const float offset=replacePasses ? Read<float>(0x252e568) : 2.f;
-        if(!(alpha>=0 && alpha<=255 && offset>=0 && offset<=32)) return false;
-        const bool useHistory=trails && lastStyle==style && !Read<BYTE>(0x1bf1021) && last && now-last<180;
-        float mix=useHistory ? history : 0;
-        if(replacePasses) {
-            // VCSPC CTimeCycle exposes integer getters even for interpolated floats.
-            auto channel=[](int i) { return int(std::clamp(Read<float>(0x252e53c+i*4),0.f,255.f)); };
-            if(!BlurOverlay(saved.target,limit,strength,int(alpha),int(offset),mix,
-                D3DCOLOR_XRGB(channel(0),channel(1),channel(2)))) return false;
-        } else {
-            float age=std::clamp(float(now-last)*.03f,0.35f,3.f);
-            if(useHistory) mix=std::pow(history,age);
-            float constants[12]={0,0,32.f/255,mix,0,0,0,0,2.f/width,2.f/height,0,0};
-            if(FAILED(d->SetPixelShaderConstantF(0,constants,3)) ||
-               !Draw(frames[current].surface,width,height,Overlay,scene.tex,
-                     useHistory?frames[1-current].tex:scene.tex) ||
-               !Draw(saved.target,width,height,Blit,frames[current].tex)) return false;
-        }
-        static unsigned count=0;
-        if(lastStyle!=style || !last) count=0;
-        lastStyle=style;
-        ++count;
-        if(count==1 || count==60 || count==300 || count==900)
-            Log("Frame %u style=%d limit=%d intensity=%d blur=%.2f offset=%.2f sun=%.2f history=%.3f",count,style,limit,
-                strength,alpha,offset,Read<float>(0x252e4ec),mix);
-        current=1-current;
-        last=now;
-        return true;
-    }
-} post;
+    for(int i=0;i<3;i++) values.tint[i]=Read<float>(0x252e53c+i*4);
+    return values;
+}
+bool RenderEffects(Device* d,int style,bool calibrated) {
+    const CTimeCycle values=style==1 ? GetCurrentColours(calibrated) : CTimeCycle{};
+    // Style controls the sector and overlay math. The bloom filter is independent.
+    const auto mode=calibrated ? selectedRadiosity : RadiosityMode::SkyGfx;
+    const CPostEffects::Settings settings{calibrated,enabled && bloom,enabled && trails,colour,filterPasses,renderPasses,
+                                          intensity,history,mode};
+    return post.Render(d,style,values,settings,Read<BYTE>(0x1bf1021)!=0,Log);
+}
 
 // Use the active language at draw time. The game uses its own character
 // indices for accented and Cyrillic glyphs. Chinese and Persian use Unicode.
@@ -202,6 +140,7 @@ constexpr MenuLabels labels[]={
     {L"MODO JANELA",L"RASTROS"}                   // Portuguese
 };
 const wchar_t* MenuText(int language,const char* key,const wchar_t* original) {
+    if(!strcmp(key,"SGX_PS2")) return L"SKYGFX-PS2";
     const auto& names=unsigned(language)<sizeof labels/sizeof *labels ? labels[language] : english;
     if(!strcmp(key,"FEM_SCF")) return names.window;
     if(!strcmp(key,"FED_TRA")) return names.trails;
@@ -216,6 +155,7 @@ const wchar_t* MenuText(int language,const char* key,const wchar_t* original) {
 // RDX carries the menu key at the original CText::Get call sites.
 // Use the same lookup for rendering and calculating the selection width.
 const wchar_t* GetMenuText(void*,const char* key) {
+    if(!strcmp(key,"SGX_PS2")) return L"SKYGFX-PS2";
     using Get=const wchar_t*(*)(void*,const char*);
     auto get=reinterpret_cast<Get>(game+0x3a95b8);
     const auto* original=get(game+0x254b2e0,key);
@@ -224,15 +164,6 @@ const wchar_t* GetMenuText(void*,const char* key) {
 }
 
 // Native CMenuScreenCustom / CCFOSelect layouts in the supported x64 build.
-using ChangeFunc = void (*)(int8_t,int8_t);
-struct CCFOSelect {
-    int8_t* value;
-    const char *category,*name;
-    const char* const* texts;
-    int8_t count,applyOnEnter,displayed,saved;
-    ChangeFunc change;
-    bool disableInGame;
-};
 struct CMenuEntry {
     int32_t action;
     char label[8];
@@ -259,6 +190,15 @@ void SetTrails(bool on,bool save) {
 void ChangeTrails(int8_t,int8_t newValue) {
     SetTrails(newValue!=0,true);
 }
+void ChangeVisualStyle(int8_t,int8_t next) {
+    visualStyle.Change(next);
+    pedestrians.Close();
+    display.Close();
+    post.Close();
+    if(!WritePrivateProfileStringA("SkyGfx","SkyGfxPS2",visualStyle.Selected()?"1":"0",files.cfg_path))
+        Log("Could not save visual style (%lu)",GetLastError());
+    Log("Visual Style %d (renderer %d)",next,Read<int>(0xcaf9f0));
+}
 void RegisterGraphicsOptions() {
     if(selectTrails) return;
     auto* entries=reinterpret_cast<CMenuEntry*>(game+0xcaa6b0);
@@ -277,6 +217,10 @@ void RegisterGraphicsOptions() {
         Log("Unexpected GRAPHICS SETUP layout. Menu left unchanged.");
         return;
     }
+    if(visualStyle.Attach(*entries[7].option,Option("SkyGfxPS2",0)!=0,ChangeVisualStyle)) {
+        if(visualStyle.Selected()) *reinterpret_cast<int*>(game+0xcaf9f0)=1;
+        Log("GRAPHICS SETUP: SKYGFX-PS2 registered, selected=%d",visualStyle.Selected());
+    } else Log("Unknown Visual Style layout. Keeping native styles.");
     SetTrails(enabled,false);
     // Use the same registration API as the game's optional Neo Road Gloss row.
     using Cursor = void(*)(int,int8_t,bool);
@@ -308,10 +252,11 @@ void LoadSettings() {
         Log("Windowed startup requested %dx%d",width,height);
     }
     RegisterGraphicsOptions();
+    startupStyle=false;
 }
 
 #include "Pipelines.h"
-void Close() { post.Close(); pipeline.Close(); }
+void Close() { pedestrians.Close(); display.Close(); post.Close(); pipeline.Close(); }
 bool Render() {
     static bool pressed=false;
     static ULONGLONG retry=0;
@@ -325,9 +270,11 @@ bool Render() {
         pressed=down;
     }
     const int style=Read<int>(0xcaf9f0);
-    if(!enabled || (style!=1 && !trails) || GetTickCount64()<retry) return false;
+    const bool calibrated=visualStyle.Selected() && style==1;
+    // The style owns colour correction even when temporal effects are off.
+    if((!enabled && !calibrated) || (style!=1 && !trails) || GetTickCount64()<retry) return false;
     Device* d=Read<Device*>(0x2561368);
-    if(!d || !post.Render(d,style)) {
+    if(!d || !RenderEffects(d,style,calibrated)) {
         post.Close();
         retry=GetTickCount64()+5000;
         Log("Post effects unavailable, returning to native rendering.");
@@ -335,11 +282,65 @@ bool Render() {
     }
     return true;
 }
+void UpdateSunDirection() {
+    // Reacquire the same entry the caller saved before the displaced MOV.
+    auto direction=Call<TimeCycle::Direction*>(0x3a954f);
+    if(visualStyle.Selected() && Read<int>(0xcaf9f0)==1)
+        *direction=TimeCycle::SunDirection(Read<BYTE>(0x19a7c7c),Read<BYTE>(0x19a7c7d),
+                                         Read<int16_t>(0x19a7c80));
+    Call(0x3a6813,direction);
+}
 float GetSunSize(float size) {
-    if(sun && enabled && size>=0 && size<=32)
+    if(sun && enabled && size>=0 && size<=32) {
+        // RegisterCorona at 0x27e040 multiplies both solar radii by SpriteSize.
+        const float sprite=Read<float>(0x252e4f0);
+        if(visualStyle.Selected() && Read<int>(0xcaf9f0)==1 && sprite>=0 && std::isfinite(sprite))
+            return size*sunScale*sprite;
         return size*sunScale;
+    }
     return std::min(size/10.f,7.f);
 }
+
+void RenderPed(BYTE* frame) {
+    auto header=Field<BYTE*>(frame,0x188),mesh=Field<BYTE*>(frame,0x48);
+    auto atomic=Field<BYTE*>(frame,0x180);
+    auto pipe=Read<void*>(0x1b5f828);
+    if(!visualStyle.Selected() || Read<int>(0xcaf9f0)!=1 || !pipe ||
+       !atomic || Field<void*>(atomic,0x68)!=pipe) return CRenderer::Draw(header,mesh);
+    auto d=Read<Device*>(0x2561368);
+    IDirect3DVertexShader9* source=nullptr;
+    if(!d || FAILED(d->GetVertexShader(&source)) || !source) return CRenderer::Draw(header,mesh);
+    const int slot=source==Read<void*>(0x2561408) ? 0 : source==Read<void*>(0x2561410) ? 1 :
+                   source==Read<void*>(0x2561400) ? 2 : -1;
+    static const DWORD* const shaders[]={PedDirectionalVS,PedMixedVS,PedAmbientVS};
+    auto geometry=Field<BYTE*>(atomic,0x28);
+    Shader* pixel=nullptr;
+    const bool lit=slot>=0 && geometry && CPedPipeline::IsLit(Field<unsigned>(geometry,0x10)) &&
+        SUCCEEDED(d->GetPixelShader(&pixel)) && pixel && pixel==Read<void*>(0x2561390) &&
+        pedestrians.BindLighting(d,slot,source,pixel,shaders[slot],PedPS);
+    auto shader=slot<0 || lit ? nullptr : pedestrians.GetShader(d,source,slot);
+    const bool changed=lit || (shader && SUCCEEDED(d->SetVertexShader(shader)));
+    if(slot>=0) {
+        static bool seen[3][2]{};
+        if(!seen[slot][lit]) Log("Ped lighting %d, GS material=%d, first-bone normal=%d",slot,int(lit),int(changed && slot!=2));
+        seen[slot][lit]=true;
+    }
+    CRenderer::Draw(header,mesh);
+    if(lit) d->SetPixelShader(pixel);
+    if(changed) d->SetVertexShader(source);
+    Release(pixel);
+    Release(source);
+}
+
+// These two call sites already pass the constant index, data and count in
+// the x64 argument registers. Re-read the device displaced by the hook.
+HRESULT SetColourCorrection(void*,UINT reg,const float* input,UINT count) {
+    const bool neutral=visualStyle.Selected() && pipeline.world && Read<int>(0xcaf9f0)==1 &&
+                       pipeline.device && !pipeline.failed;
+    return CPostEffects::SetColourCorrection(Read<Device*>(0x2561368),reg,input,count,neutral);
+}
+
+#include "BrightnessHooks.h"
 
 bool Install() {
     if(build==GameBuild::Unknown) return false;
@@ -351,7 +352,11 @@ bool Install() {
                    {0x6c1b8f,"488d0d8fe2ed01e8f9f7ceff"},uintptr_t(Close)),
         SelectSite({0x96957f,"488d0dfeacc301e8097ea4ff"},
                    {0x9695df,"488d0d9eacc301e8a97da4ff"},uintptr_t(Close)),
-        // Preserve CCoronas::DoSunAndMoon direction, occlusion and native sprite rendering.
+        // Correct the shared timecycle vector. Keep host occlusion and sprite rendering.
+        SelectSite({0x856eac,"488b8dc8000000e85bf9b4ff"},
+                   {0x856f0c,"488b8dc8000000e8fbf8b4ff"},uintptr_t(UpdateSunDirection)),
+        SelectSite({0x974721,"488b5548488b8d88010000e84a63a3ff"},
+                   {0x974781,"488b5548488b8d88010000e8ea62a3ff"},uintptr_t(RenderPed)),
         SelectSite({0x7c16ea,"f30f5e05d24a3600f30f100d3aa837000f2fc87617e87eb9befff30f5e05b84a3600"},
                    {0x7c173a,"f30f5e05824a3600f30f100deaa737000f2fc87617e82eb9befff30f5e05684a3600"},uintptr_t(GetSunSize)),
         SelectSite({0x7c17ff,"f30f5e05bd493600f30f100d25a737000f2fc87617e869b8befff30f5e05a3493600"},
@@ -377,7 +382,39 @@ bool Install() {
         SelectSite({0x6c048b,"488b95a8000000488b8d18020000e8dda5ceff"},
                    {0x6c04db,"488b95a8000000488b8d18020000e88da5ceff"},uintptr_t(RenderVehicle)),
         SelectSite({0x6c0aaf,"488b5568488b8d88020000e8bc9fceff"},
-                   {0x6c0aff,"488b5568488b8d88020000e86c9fceff"},uintptr_t(RenderBuilding))
+                   {0x6c0aff,"488b5568488b8d88020000e86c9fceff"},uintptr_t(RenderBuilding)),
+        SelectSite({0x6c4906,"488b0d5bcae901ff9068030000"},
+                   {0x6c4956,"488b0d0bcae901ff9068030000"},uintptr_t(SetColourCorrection)),
+        SelectSite({0x6c492c,"488b0d35cae901ff9068030000"},
+                   {0x6c497c,"488b0de5c9e901ff9068030000"},uintptr_t(SetColourCorrection)),
+        SelectSite({0x9656a1,"488b0dc0bcbf01ff9088000000"},
+                   {0x965701,"488b0d60bcbf01ff9088000000"},uintptr_t(Present)),
+        SelectSite({0x653098,"e8a0b2d5ff448b8504020000488bd0b905000000e8b462d5ff"},
+                   {0x6530c8,"e870b2d5ff448b8504020000488bd0b905000000e88462d5ff"},uintptr_t(DrawRadarSection)),
+        SelectSite({0x600b2c,"6b852801000020488b8d20010000034124488b8d20010000894124"},
+                   {0x600b5c,"6b852801000020488b8d20010000034124488b8d20010000894124"},uintptr_t(BrightnessHooks::Adjust)),
+        SelectSite({0x6118fd,"488b8500100000f30f2a4824f30f5e0d53425500f30f118d8c0f0000"},
+                   {0x61192d,"488b8500100000f30f2a4824f30f5e0d23425500f30f118d8c0f0000"},uintptr_t(BrightnessHooks::Position)),
+        SelectSite({0x63145c,"c605bde6660001c705a74a380100010000"},
+                   {0x63148c,"c6058de6660001c705774a380100010000"},uintptr_t(BrightnessHooks::RestoreDefaults)),
+        SelectSite({0x69ad65,"488b0d54774701e895ead0ff"},
+                   {0x69adb5,"488b0d04774701e845ead0ff"},uintptr_t(BrightnessHooks::SetLightsWithTimeOfDayColour)),
+        SelectSite({0x81a227,"488b0d92822f01e8cb94b8ff"},
+                   {0x81a287,"488b0d32822f01e86b94b8ff"},uintptr_t(AddAnExtraDirectionalLight)),
+        SelectSite({0x7c1eb6,"e835adbeff8b5504488bc8e84948beff"},
+                   {0x7c1f06,"e8e5acbeff8b5504488bc8e8f947beff"},uintptr_t(Get2dEffect)),
+        SelectSite({0x7c34c6,"e82597beff8b5504488bc8e83932beff"},
+                   {0x7c3516,"e8d596beff8b5504488bc8e8e931beff"},uintptr_t(Get2dEffect)),
+        SelectSite({0x7c26ca,"4c8d8570060000488d954006000033c9e88b9ebeff"},
+                   {0x7c271a,"4c8d8570060000488d954006000033c9e83b9ebeff"},uintptr_t(AddLight<0x640>)),
+        SelectSite({0x7c3d25,"4c8d8510060000488d95e005000033c9e83088beff"},
+                   {0x7c3d75,"4c8d8510060000488d95e005000033c9e8e087beff"},uintptr_t(AddLight<0x5e0>)),
+        SelectSite({0x699fbe,"0fb605734b710185c07510813d41bf3101000100000f8d59020000"},
+                   {0x69a00e,"0fb605234b710185c07510813df1be3101000100000f8d59020000"},uintptr_t(BrightnessHooks::DrawFade)),
+        SelectSite({0x69a185,"488d5548488d0df0bd3001e80f9ad0ff488d5524488d4d48e8a442d1ff"},
+                   {0x69a1d5,"488d5548488d0da0bd3001e8bf99d0ff488d5524488d4d48e85442d1ff"},uintptr_t(BrightnessHooks::DrawFadeRectangle)),
+        SelectSite({0x808e4b,"813dbfd01a01ff0000007e118b05b7d01a0183e85a"},
+                   {0x808eab,"813d5fd01a01ff0000007e118b0557d01a0183e85a"},uintptr_t(BrightnessHooks::Overlay)),
     };
     for(auto& s:sites) if(!s.Prepare()) {
         Log("Unexpected instructions at +%zx. Patch disabled.",s.rva);
@@ -395,7 +432,19 @@ bool Install() {
     // Resume at the shared equivalent of the displaced instructions
     // regardless of whether the optional overlay ran.
     for(auto& site:sites) {
-        if(site.function==uintptr_t(RenderVehicle) || site.function==uintptr_t(RenderBuilding)) {
+        BrightnessHooks::Prepare(site);
+        if(site.function==uintptr_t(Get2dEffect)) {
+            memmove(site.replacement+3,site.replacement,12);
+            memcpy(site.replacement,"\x8b\x55\x04",3); // EDX = effect index
+        }
+        if(site.function==uintptr_t(DrawRadarSection)) {
+            // Pass the displaced tile vertex count in ECX instead of R8D.
+            memmove(site.replacement+6,site.replacement,12);
+            memcpy(site.replacement,"\x8b\x8d\x04\x02\x00\x00",6);
+        }
+        if(site.function==uintptr_t(RenderVehicle) || site.function==uintptr_t(RenderBuilding) ||
+           site.function==uintptr_t(RenderPed) || site.function==uintptr_t(AddLight<0x640>) ||
+           site.function==uintptr_t(AddLight<0x5e0>)) {
             // Pass the native callback frame (mov rcx, rbp) before the call.
             memmove(site.replacement+3,site.replacement,12);
             memcpy(site.replacement,"\x48\x89\xe9",3);
@@ -423,6 +472,11 @@ extern "C" __declspec(dllexport) void VCSPLUGIN_Init(const VCSPLUGIN_Context* ct
         return;
     }
     initialized=true;
+    startupStyle=Option("SkyGfxPS2",0)!=0;
+    brightness=CBrightness(Option("Brightness",CBrightness::Default,CBrightness::Maximum));
+    lightEffects.Load();
+    Log("SKYGFX-PS2 brightness %d",brightness.Value());
+    yCbCrCorrection=ReadYCbCrCorrection();
     enabled=Option("Enabled",1);
     key=Option("ToggleKey",VK_F9,255);
     char mode[32];
@@ -444,11 +498,15 @@ extern "C" __declspec(dllexport) void VCSPLUGIN_Init(const VCSPLUGIN_Context* ct
     filterPasses=Option("RadiosityFilterPasses",4,12);
     renderPasses=Option("RadiosityRenderPasses",2,8);
     bloom=Option("Radiosity",1);
+    GetPrivateProfileStringA("SkyGfx","RadiosityMode","SkyGfx",mode,sizeof mode,files.cfg_path);
+    selectedRadiosity=!_stricmp(mode,"GS") ? RadiosityMode::GS : RadiosityMode::SkyGfx;
+    if(selectedRadiosity==RadiosityMode::SkyGfx && _stricmp(mode,"SkyGfx"))
+        Log("Unknown RadiosityMode. Using SkyGfx.");
     trails=Option("Trails",1);
     sun=Option("Sun",1);
     colour=Option("ColourFilter",1);
     intensity=Option("Intensity",100,200)*.01f;
     sunScale=Option("SunScale",100,200)*.01f;
     history=Option("History",32,128)/255.f;
-    Log("SkyGfx 0.9.1 x64. Graphics patch %s", Install()?"ready":"disabled");
+    Log("SkyGfx 0.10.0 x64. Graphics patch %s", Install()?"ready":"disabled");
 }

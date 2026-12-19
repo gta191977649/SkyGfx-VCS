@@ -1,4 +1,6 @@
-# SkyGfx v0.9.1 rendering notes
+# SkyGfx v0.10.0 rendering notes
+
+For SKYGFX-PS2 see [the comparison report](Parity.md), [building lighting](BuildingLighting.md), [display colour](DisplayColour.md), [solar calculations](SunAudit.md), [character lighting](PedAudit.md) and [materials](MaterialAudit.md).
 
 Leeds reference [aap/skygfx_vc bfc5ab4](https://github.com/aap/skygfx_vc/tree/bfc5ab4). Scope is the VCS path in the supplied x64 anniversary builds. The port targets Direct3D 9 and librw. It does not claim pixel identity with a PS2 or with the reference mod running on Vice City assets.
 
@@ -23,8 +25,11 @@ Vehicle brightness can differ from VCSPC, particularly in fog.
   overexposed windows while preserving the original alpha.
 * EnvMapPass runs after the base meshes of an atomic. It accepts MatFX ENVMAP
   and uses half the floating-point material coefficient, or full strength
-  for chrome cars. The camera renders the sky, horizon, buildings and four
-  fixed-size additive coronas. EnvMapSize defaults to 256. The private target
+  for chrome cars. In SKYGFX-PS2 the ordinary coefficient uses the GS FIX
+  conversion, and the renderer copies the scene to a 128×128 texture before
+  drawing the wrapped highlights. Other styles keep the reflection camera
+  with sky, horizon, buildings and four additive coronas.
+  EnvMapSize defaults to 256 for that camera. The private target
   and depth buffer are released on reset. Allocation failure keeps the native
   resolution. The host owns mesh visibility and alpha grouping. The no-reflection mask
   0x6000 is tested via the host's CVisibilityPlugins::GetAtomicId accessor.
@@ -42,10 +47,10 @@ Vehicle brightness can differ from VCSPC, particularly in fog.
 | src/leeds.cpp and shaders/vs/leedsWorldVS.hlsl | src/Materials.hlsl, WorldVS and WorldPS | Read the game's prelight, timecycle ambient and current ambient light. Use unity prelight scale, zero bias and half saturated emissive for lit geometry. Apply material alpha, 2x textured RGB, ordinary alpha modulation and native fog. Unlit geometry uses its prelight. Preserve the subsequent native Road Gloss pass. |
 | src/leedsCarpipe.cpp, leedsCarRenderCallback | VehicleVS, VehiclePS and CRenderer::DrawReflection | Express the fixed function stages as shaders using the host light list, normal matrix, surface, geometry and material flags. Use the native mesh draw for the base pass. Sample the actual MatFX coefficient for the second pass. Blend by source alpha against inverse source alpha with depth writes and fog off. The coefficient is truncated after multiplication by 0.4 and 128, then bounded to one byte. |
 | src/pipeswitch.cpp and LeedsCarPipe::RenderEnvTex | src/Pipelines.h | After RenderScene, reuse the engine-owned 128×128 reflection camera and its 0.1 to 250 clip range. Copy the view and orientation, render background, clouds and visible building entities including the reverse alpha list, then four additive moving coronas. Restore view, matrix and primary camera. Reflection UV uses level camera right and world up to remove pitch. |
-| VCSPC CPostEffects::Radiosity | src/Blur.h | Downsample the live scene to 256×128. Subtract half the timecycle limit. Filter four times and add the result to the original frame twice. |
-| VCSPC CPostEffects::BlurOverlay | src/Blur.h | Use the post-radiosity frame for three shifted draws and the additive tint. Blend in the previous completed frame last. |
+| VCSPC CPostEffects::Radiosity | src/PostEffects.cpp | Downsample the live scene to 256×128. Subtract half the timecycle limit. Filter four times and add the result to the original frame twice. |
+| VCSPC CPostEffects::BlurOverlay | src/PostEffects.cpp | Use the post-radiosity frame for three shifted draws and the additive tint. Blend in the previous completed frame last. |
 
-The anniversary version supplies its own timecycle, mesh assignments, alpha split, light selection, cloud projection, fog and texture data. It may differ from the original engine in those inputs and in raster precision. The native Motion Blur option takes priority over plugin history. The independent sun-size correction remains optional and is outside the reference rendering path. PSP and PC keep native materials and post processing with the v0.7 time-adjusted overlay. Disabling Trails restores native rendering for every style.
+The anniversary version supplies its own timecycle, mesh assignments, alpha split, light selection, cloud projection, fog and texture data. The native Motion Blur option takes priority over plugin history. The sun-size correction requires Trails. PSP and PC keep native materials and post processing with the v0.7 time-adjusted overlay. SKYGFX-PS2 retains its display, sector, normal and solar direction corrections when Trails is off.
 
 ## VCSPC post processing
 

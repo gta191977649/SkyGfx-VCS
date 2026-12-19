@@ -1,4 +1,4 @@
-SkyGfx v0.9.1 for GTA Vice City Stories 20th Anniversary Edition
+SkyGfx v0.10.0 for GTA Vice City Stories 20th Anniversary Edition
 Windows x64 | Direct3D 9 | Original and fast_fix2
 Author: nurupo
 Contact: episodes27@gmail.com
@@ -18,8 +18,12 @@ How to install
            If you already have a custom audio proxy, use Plugin instead
            after setting up a compatible loader.
 
-4. In Options > Graphics Setup, select PS2 and enable Trails for the full
-   effects. Press F9 to toggle Trails without changing your visual style.
+4. Open Options > Graphics Setup and set both options.
+
+   Visual Style: SKYGFX-PS2
+   Trails: ON
+
+   Press F9 to toggle Trails without changing Visual Style.
 
 Settings and troubleshooting
 
@@ -27,11 +31,16 @@ The first launch creates plugins\SkyGfx.cfg from scripts\SkyGfx.ini if
 available. An existing CFG always takes priority. Edit it with the game
 closed. Enabled controls the patch. Trails controls smear and history.
 Windowed=2 follows the game's preference. Use 1 for windowed or 0 for
-fullscreen. PS2 enables building lighting, two-pass vehicle reflections,
-radiosity and colour filtering. PSP and PC keep their native colours
-and the v0.7 Trails overlay. All styles support Sun and SunScale.
+fullscreen.
 
-Optional PS2 settings in [SkyGfx] (defaults apply to existing files)
+SKYGFX-PS2 keeps building lighting and display colour correction active
+with Trails off. Turn Trails on for the full post-processing effects.
+The brightness slider adjusts gameplay without changing menu brightness.
+The original PSP, PS2 and PC styles remain available.
+
+Optional settings in [SkyGfx] (defaults apply to missing keys)
+YCbCrCorrectio=1
+RadiosityMode=SkyGfx
 MaterialPipeline=VCSPC
 EnvMapSize=256
 WorldPipeline=1
@@ -47,14 +56,15 @@ No additional data files are needed. Choose MaterialPipeline=Leeds for
 the previous materials. LeedsEnvMult only affects Leeds. VCSPC supports
 reflection sizes of 128, 256, 512 or 1024.
 
-RadiosityRenderPasses=2 matches the two VCSPC draws. Keep Intensity=100
-to use the game's interpolated timecycle strength.
+RadiosityMode=SkyGfx uses the classic glow. Set RadiosityMode=GS to use
+the console filter in SKYGFX-PS2. Keep Intensity=100 for the game's
+interpolated timecycle strength.
 
 History uses a fixed 32/255 contribution per PS2 frame by default.
 Native Motion Blur suppresses the extra history pass.
 
 Check plugins\loader.log for VCSPLUGIN_Init and plugins\SkyGfx.log for
-"SkyGfx 0.9.1 x64. Graphics patch ready". An unknown game build or
+"SkyGfx 0.10.0 x64. Graphics patch ready". An unknown game build or
 unexpected instructions will disable the patch. A game update can overwrite
 the loader. Check both audio DLLs again after updating the game.
 

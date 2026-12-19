@@ -13,8 +13,11 @@ int4 lightCount : register(i0);
 float3 emissive : register(c41);
 float3 ambient : register(c42); // building multiplier
 float4 carParams : register(c42); // native vehicle callback, separate draw
-float4 flags : register(c60); // light, textured, prelit, vertex alpha
+float4 flags : register(c60); // light, textured, prelit, sector lighting (vehicle: vertex alpha)
 float4 right : register(c61);
+
+#include "BuildingLighting.hlsl"
+#include "ObjectLighting.hlsl"
 
 struct Output {
     float4 position : POSITION;
@@ -35,6 +38,7 @@ Output WorldVS(float4 pos:POSITION,float2 uv:TEXCOORD0,float4 pre:COLOR0) {
     o.diffuse=pre;
     if(flags.x>0) {
         o.diffuse.rgb=saturate(saturate(pre.rgb)*ambient+saturate(emissive)*0.5);
+        if(flags.w>0 && flags.z>0) o.diffuse.rgb=LightSector(pre.rgb,o.diffuse.rgb,o.env.y);
         o.diffuse.a*=material.a;
     }
     o.env.x=flags.y;
@@ -61,6 +65,20 @@ Output VehicleVS(float4 pos:POSITION,float3 normal:NORMAL,float2 uv:TEXCOORD0,fl
 float4 matCol : register(c62);
 float4 texU : register(c62);
 float4 texV : register(c63);
+// Rigid VU1 program at 0x2f13d0. The host expands normals before the
+// vertex fetch. The first light is coloured just like the local lights.
+Output RigidVS(float4 pos:POSITION,float3 normal:NORMAL,float2 uv:TEXCOORD0) {
+    Output o=Transform(pos,uv);
+    float3 n=mul(normal,normals);
+    float3 direct=0;
+    [loop] for(int j=0;j<lightCount.x;j++) {
+        int k=j+(int)firstLight;
+        if(j<4 && k<8) direct+=max(0.0,dot(n,-lights[k].direction.xyz))*floor(saturate(lights[k].color.rgb)*255.0);
+    }
+    o.diffuse=float4(LightObject(direct,ambientLight,matCol.rgb),matCol.a);
+    o.env=0.5-0.5*float2(dot(n,right.xyz),n.z);
+    return o;
+}
 Output DiffuseVS(float4 pos:POSITION,float3 normal:NORMAL,float2 uv:TEXCOORD0) {
     Output o=Transform(pos,uv);
     float3 n=normalize(mul(normal,normals));
@@ -81,6 +99,9 @@ Output BuildingVS(float4 pos:POSITION,float2 uv:TEXCOORD0,float4 pre:COLOR0) {
     Output o=Transform(pos,float2(dot(texU,st),dot(texV,st)));
     o.diffuse=pre*right;
     o.diffuse.rgb=o.diffuse.rgb*ambient+emissive*surface.x*(128.0/255.0);
+    // Preserve explicitly tinted materials and non-unit surface properties.
+    if(flags.w>0 && flags.x>0 && all(right.rgb==1) && surface.x==1)
+        o.diffuse.rgb=LightSector(pre.rgb,o.diffuse.rgb,o.env.y);
     o.env.x=flags.y;
     return o;
 }
@@ -90,18 +111,34 @@ float3 fogColor : register(c0);
 float4 factor : register(c4);
 float4 WorldPS(Output i):COLOR {
     float4 c=i.diffuse;
-    if(i.env.x>0) c=saturate(c*tex2D(baseTexture,i.uv.xy)*float4(2,2,2,1));
+    if(i.env.x>0) {
+        float4 texel=tex2D(baseTexture,i.uv.xy);
+        c=saturate(c*texel*float4(2,2,2,1));
+        if(i.env.y>=1) c.rgb=ModulateSector(i.diffuse.rgb,texel.rgb);
+    }
     return float4(lerp(fogColor,c.rgb,i.uv.z),c.a);
 }
 float4 BuildingPS(Output i):COLOR {
     float4 c=i.diffuse;
-    if(i.env.x>0) c*=tex2D(baseTexture,i.uv.xy);
-    c=saturate(c*(255.0/128.0));
+    float4 texel=1;
+    if(i.env.x>0) texel=tex2D(baseTexture,i.uv.xy);
+    c=saturate(c*texel*(255.0/128.0));
+    if(i.env.x>0 && i.env.y>=1) c.rgb=ModulateSector(i.diffuse.rgb,texel.rgb);
     return float4(lerp(fogColor,c.rgb,i.uv.z),c.a);
 }
 float4 VehiclePS(Output i):COLOR {
-    float4 c=i.diffuse*tex2D(baseTexture,i.uv.xy)*factor;
+    float4 texel=tex2D(baseTexture,i.uv.xy);
+    float4 c=i.diffuse*texel*factor;
     return float4(lerp(fogColor,c.rgb,i.uv.z),c.a);
+}
+float4 RigidPS(Output i):COLOR {
+    float4 texel=tex2D(baseTexture,i.uv.xy);
+    float3 colour=ModulateObject(i.diffuse.rgb,texel.rgb);
+    return float4(lerp(fogColor,colour,i.uv.z),i.diffuse.a*texel.a);
+}
+float4 RigidPremultipliedPS(Output i):COLOR {
+    float4 c=RigidPS(i);
+    return float4(c.rgb*c.a,c.a);
 }
 float4 VehiclePremultipliedPS(Output i):COLOR {
     float4 c=VehiclePS(i);
@@ -110,5 +147,6 @@ float4 VehiclePremultipliedPS(Output i):COLOR {
 }
 float4 ReflectionPS(Output i):COLOR {
     float4 c=tex2D(envTexture,i.env);
-    return float4(c.rgb,c.a*factor.a);
+    // A GS FIX blend takes its weight from the material alone.
+    return float4(c.rgb,lerp(1.0,c.a,factor.r)*factor.a);
 }

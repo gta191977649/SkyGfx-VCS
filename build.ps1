@@ -13,22 +13,23 @@ try {
     if ($LASTEXITCODE) { throw 'HLSL compilation failed' }
     $defaults = [IO.File]::ReadAllBytes("$PSScriptRoot\SkyGfx.cfg")
     "constexpr unsigned char defaultConfig[] = {$($defaults -join ',')};" | Set-Content build/Defaults.h -Encoding ASCII
-    g++ -std=c++17 -Ibuild -Wall -Wextra -O2 -shared -static -s src/SkyGfx.cpp -o dist/SkyGfx.dll
+    $modules = @("src/VisualStyle.cpp","src/BuildingPipeline.cpp","src/PostEffects.cpp","src/ColourCorrection.cpp")
+    g++ -std=c++17 -Ibuild -Wall -Wextra -O2 -shared -static -s src/SkyGfx.cpp @modules -o dist/SkyGfx.dll
     if ($LASTEXITCODE) { throw 'Plugin build failed' }
     if ($TestRender) {
-        g++ -std=c++17 -Ibuild -Wall -Wextra -O2 -static qa/CheckRender.cpp -ld3d9 -o build/CheckRender.exe
+        g++ -std=c++17 -Ibuild -Wall -Wextra -O2 -static qa/CheckRender.cpp @modules -ld3d9 -o build/CheckRender.exe
         if ($LASTEXITCODE) { throw 'D3D9 test build failed' }
         & ./build/CheckRender.exe
         if ($LASTEXITCODE) { throw 'D3D9 tests failed' }
     }
     if ($TextDirectory) {
-        g++ -std=c++17 -Ibuild -Wall -Wextra -O2 -static qa/Check.cpp -o build/Check.exe
+        g++ -std=c++17 -Ibuild -Wall -Wextra -O2 -static qa/Check.cpp @modules -o build/Check.exe
         if ($LASTEXITCODE) { throw 'Test build failed' }
         & ./build/Check.exe $TextDirectory
         if ($LASTEXITCODE) { throw 'Menu tests failed' }
     }
     if ($Executables) {
-        g++ -std=c++17 -Ibuild -Wall -Wextra -O2 -static -municode qa/CheckBuild.cpp -o build/CheckBuild.exe
+        g++ -std=c++17 -Ibuild -Wall -Wextra -O2 -static -municode qa/CheckBuild.cpp @modules -o build/CheckBuild.exe
         if ($LASTEXITCODE) { throw 'Build verification tool failed to compile' }
         & ./build/CheckBuild.exe @Executables
         if ($LASTEXITCODE) { throw 'Executable compatibility tests failed' }
