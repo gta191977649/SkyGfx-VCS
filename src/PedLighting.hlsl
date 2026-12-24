@@ -30,6 +30,7 @@ float3 TransformBone(float4 p,int k) {
 }
 
 #include "ObjectLighting.hlsl"
+#include "TextureModulation.hlsl"
 
 // Retain the host distance and cone attenuation for its local lights.
 float3 LocalLight(Light l,float3 p,float3 n,bool spot) {
@@ -81,6 +82,6 @@ sampler2D baseTexture : register(s0);
 float3 fogColour : register(c0);
 float4 PedPS(float3 uv:TEXCOORD0,float4 colour:COLOR0) : COLOR {
     float4 texel=tex2D(baseTexture,uv.xy);
-    float3 rgb=ModulateObject(colour.rgb,texel.rgb);
+    float3 rgb=ModulateRGB(colour.rgb,texel.rgb);
     return float4(lerp(fogColour,rgb,uv.z),texel.a*colour.a);
 }

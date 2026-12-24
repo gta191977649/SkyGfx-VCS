@@ -17,6 +17,14 @@ try {
     g++ -std=c++17 -Ibuild -Wall -Wextra -O2 -shared -static -s src/SkyGfx.cpp @modules -o dist/SkyGfx.dll
     if ($LASTEXITCODE) { throw 'Plugin build failed' }
     if ($TestRender) {
+        g++ -std=c++17 -Wall -Wextra -O2 -static qa/CheckWater.cpp -o build/CheckWater.exe
+        if ($LASTEXITCODE) { throw 'Water test build failed' }
+        & ./build/CheckWater.exe @Executables
+        if ($LASTEXITCODE) { throw 'Water tests failed' }
+        g++ -std=c++17 -Wall -Wextra -O2 -static qa/CheckWaterRender.cpp -ld3d9 -o build/CheckWaterRender.exe
+        if ($LASTEXITCODE) { throw 'Water render test build failed' }
+        & ./build/CheckWaterRender.exe
+        if ($LASTEXITCODE) { throw 'Water render tests failed' }
         g++ -std=c++17 -Ibuild -Wall -Wextra -O2 -static qa/CheckRender.cpp @modules -ld3d9 -o build/CheckRender.exe
         if ($LASTEXITCODE) { throw 'D3D9 test build failed' }
         & ./build/CheckRender.exe

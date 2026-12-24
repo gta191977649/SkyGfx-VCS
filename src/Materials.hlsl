@@ -18,18 +18,21 @@ float4 right : register(c61);
 
 #include "BuildingLighting.hlsl"
 #include "ObjectLighting.hlsl"
+#include "TextureModulation.hlsl"
 
 struct Output {
     float4 position : POSITION;
     float3 uv : TEXCOORD0;
     float4 diffuse : COLOR0;
     float2 env : TEXCOORD1;
+    float2 textureMode : TEXCOORD2; // texture present, calibrated world draw
 };
 Output Transform(float4 pos,float2 uv) {
     Output o;
     o.position=mul(pos,combined);
     o.uv=float3(uv,min(1,max(fog.w,(o.position.w-fog.y)*fog.z)));
     o.env=0;
+    o.textureMode=flags.yw;
     o.diffuse=1;
     return o;
 }
@@ -38,10 +41,9 @@ Output WorldVS(float4 pos:POSITION,float2 uv:TEXCOORD0,float4 pre:COLOR0) {
     o.diffuse=pre;
     if(flags.x>0) {
         o.diffuse.rgb=saturate(saturate(pre.rgb)*ambient+saturate(emissive)*0.5);
-        if(flags.w>0 && flags.z>0) o.diffuse.rgb=LightSector(pre.rgb,o.diffuse.rgb,o.env.y);
-        o.diffuse.a*=material.a;
+        if(flags.w>0 && flags.z>0) o.diffuse.rgb=LightSector(pre.rgb,o.diffuse.rgb);
     }
-    o.env.x=flags.y;
+    if(flags.x>0 || flags.w>0) o.diffuse.a*=material.a;
     return o;
 }
 Output VehicleVS(float4 pos:POSITION,float3 normal:NORMAL,float2 uv:TEXCOORD0,float4 pre:COLOR0) {
@@ -101,29 +103,35 @@ Output BuildingVS(float4 pos:POSITION,float2 uv:TEXCOORD0,float4 pre:COLOR0) {
     o.diffuse.rgb=o.diffuse.rgb*ambient+emissive*surface.x*(128.0/255.0);
     // Preserve explicitly tinted materials and non-unit surface properties.
     if(flags.w>0 && flags.x>0 && all(right.rgb==1) && surface.x==1)
-        o.diffuse.rgb=LightSector(pre.rgb,o.diffuse.rgb,o.env.y);
-    o.env.x=flags.y;
+        o.diffuse.rgb=LightSector(pre.rgb,o.diffuse.rgb);
     return o;
 }
 sampler2D baseTexture : register(s0);
 sampler2D envTexture : register(s1);
 float3 fogColor : register(c0);
 float4 factor : register(c4);
-float4 WorldPS(Output i):COLOR {
+// The texture enable bit belongs to the draw. A white fallback sampler
+// would almost double the untextured vertex colour under GS MODULATE.
+float4 ModulateSurface(Output i) {
     float4 c=i.diffuse;
-    if(i.env.x>0) {
+    if(i.textureMode.x>0) {
         float4 texel=tex2D(baseTexture,i.uv.xy);
-        c=saturate(c*texel*float4(2,2,2,1));
-        if(i.env.y>=1) c.rgb=ModulateSector(i.diffuse.rgb,texel.rgb);
+        c.rgb=ModulateRGB(c.rgb,texel.rgb);
+        c.a*=texel.a; // Host alpha already spans the full UNORM range.
     }
     return float4(lerp(fogColor,c.rgb,i.uv.z),c.a);
 }
-float4 BuildingPS(Output i):COLOR {
+float4 WorldPS(Output i):COLOR {
+    if(i.textureMode.y>0) return ModulateSurface(i);
     float4 c=i.diffuse;
+    if(i.textureMode.x>0) c=saturate(c*tex2D(baseTexture,i.uv.xy)*float4(2,2,2,1));
+    return float4(lerp(fogColor,c.rgb,i.uv.z),c.a);
+}
+float4 BuildingPS(Output i):COLOR {
+    if(i.textureMode.y>0) return ModulateSurface(i);
     float4 texel=1;
-    if(i.env.x>0) texel=tex2D(baseTexture,i.uv.xy);
-    c=saturate(c*texel*(255.0/128.0));
-    if(i.env.x>0 && i.env.y>=1) c.rgb=ModulateSector(i.diffuse.rgb,texel.rgb);
+    if(i.textureMode.x>0) texel=tex2D(baseTexture,i.uv.xy);
+    float4 c=saturate(i.diffuse*texel*(255.0/128.0));
     return float4(lerp(fogColor,c.rgb,i.uv.z),c.a);
 }
 float4 VehiclePS(Output i):COLOR {
@@ -132,9 +140,7 @@ float4 VehiclePS(Output i):COLOR {
     return float4(lerp(fogColor,c.rgb,i.uv.z),c.a);
 }
 float4 RigidPS(Output i):COLOR {
-    float4 texel=tex2D(baseTexture,i.uv.xy);
-    float3 colour=ModulateObject(i.diffuse.rgb,texel.rgb);
-    return float4(lerp(fogColor,colour,i.uv.z),i.diffuse.a*texel.a);
+    return ModulateSurface(i);
 }
 float4 RigidPremultipliedPS(Output i):COLOR {
     float4 c=RigidPS(i);

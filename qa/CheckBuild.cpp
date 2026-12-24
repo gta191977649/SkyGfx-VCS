@@ -33,7 +33,17 @@ void CheckExecutable(const wchar_t* file) {
     const size_t adjust=fix ? 0x600b5c : 0x600b2c;
     const size_t lamp=fix ? 0x81a287 : 0x81a227;
     const size_t fade=0x699fbe + shift;
-    for(auto site:{skin,sunUpdate,adjust,lamp,fade}) {
+    const size_t atomic=fix ? 0x6a4abc : 0x6a4a6c;
+    const size_t fading=fix ? 0x87dcc7 : 0x87dc67;
+    const size_t water=fix ? 0x86957f : 0x86951f;
+    const size_t clouds=0x7bf9f8+shift;
+    const size_t spin=0x7c0cf9+shift;
+    const size_t corona=0x7c5413+shift;
+    const size_t rain=fix ? 0x8722af : 0x87224f;
+    const size_t delta=fix ? 0x60 : 0;
+    const size_t drift=0x7c0c96+shift;
+    for(auto site:{skin,drift,spin,clouds,corona,rain,0x813c82+delta,0x813c36+delta,0x86fdd4+delta,0x86fed8+delta,0x86ff9f+delta,
+                   0x84054f+delta,0x923a30+delta,0x923b78+delta,0x923cd3+delta,sunUpdate,adjust,lamp,fade,atomic,fading,water}) {
         game[site]^=1;
         assert(!Install());
         game[site]^=1;
@@ -71,6 +81,17 @@ void CheckExecutable(const wchar_t* file) {
     assert(adjust+23+Read<int32_t>(adjust+19)==(fix ? 0x601157 : 0x601127));
     assert(fade+20+Read<int32_t>(fade+16)==0x69a232+shift);
     assert(Read<uintptr_t>(lamp+2)==uintptr_t(AddAnExtraDirectionalLight));
+    assert(!memcmp(game+corona,"\x48\x89\xea",3));
+    assert(Read<uintptr_t>(corona+5)==uintptr_t(CClouds::ProjectCorona));
+    assert(Read<uintptr_t>(rain+2)==uintptr_t(RainHooks::TransformRainStreaks));
+    assert(Read<uintptr_t>(0x813c82+delta+5)==uintptr_t(CParticle::CalcScreenCoors));
+    assert(Read<uintptr_t>(0x813c36+delta+5)==uintptr_t(RainHooks::RenderParticle));
+    assert(Read<uintptr_t>(0x86fdd4+delta+5)==uintptr_t(RainHooks::AddRain<0>));
+    assert(Read<uintptr_t>(0x86fed8+delta+5)==uintptr_t(RainHooks::AddRain<1>));
+    assert(Read<uintptr_t>(0x86ff9f+delta+5)==uintptr_t(RainHooks::AddRain<2>));
+    assert(Read<uintptr_t>(drift+2)==uintptr_t(CClouds::UpdatePosition));
+    assert(Read<uintptr_t>(spin+2)==uintptr_t(CClouds::Update));
+    assert(Read<uintptr_t>(clouds+2)==uintptr_t(CClouds::Render));
     assert(Read<uintptr_t>(sunUpdate+2)==uintptr_t(UpdateSunDirection));
     assert(Read<uintptr_t>(skin+5)==uintptr_t(RenderPed));
     for(size_t site:{0x6c048b+shift,0x6c0aaf+shift}) {
@@ -100,6 +121,9 @@ void CheckExecutable(const wchar_t* file) {
     printf("%s instruction checks, rejection and render branches OK\n",fix?"fast_fix2":"original");
 }
 int wmain(int argc,wchar_t** argv) {
+    int count=0;
+    for(int step=1;step<10;++step) count+=CExplosion::GetFlameCount(step*.55f);
+    assert(count==600);
     assert(argc>1);
     GetFullPathNameA("build\\test-build.log",MAX_PATH,files.log_path,nullptr);
     VCSPLUGIN_Context ctx{};

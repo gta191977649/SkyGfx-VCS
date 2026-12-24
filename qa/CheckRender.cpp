@@ -181,11 +181,26 @@ void CheckPedLighting() {
         Check(Pixel(back,64,64,1),123);
         Check(Pixel(back,64,64,0),122);
     }
+    // PRIM 0x6C disables texturing. The white host placeholder must not
+    // brighten an untextured rigid mesh. With TME set it must modulate.
+    assert(SUCCEEDED(tex->LockRect(0,&pixel,nullptr,0)));
+    *static_cast<DWORD*>(pixel.pBits)=0xffffffff;
+    tex->UnlockRect(0);
+    for(bool textured:{false,true}) {
+        const float params[]={1,float(textured),0,0};
+        assert(SUCCEEDED(dev->SetVertexShaderConstantF(60,params,1)));
+        assert(SUCCEEDED(dev->BeginScene()));
+        assert(SUCCEEDED(dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,quad,sizeof(V))));
+        assert(SUCCEEDED(dev->EndScene()));
+        Check(Pixel(back,64,64,2),textured ? 123*255/128 : 123);
+    }
     Release(skin);
     puts("");
     Release(ps);Release(decl);Release(tex);
     Reset();
 }
+#include "CheckModulation.h"
+
 void CheckBuildings() {
     assert(pipeline.Open(dev));
     const CBuildingPipeline shaders{pipeline.building,pipeline.prelit,pipeline.base,pipeline.modulate};
@@ -198,6 +213,7 @@ void CheckBuildings() {
     dev->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE);
     dev->SetRenderState(D3DRS_ZENABLE,FALSE);
     assert(SUCCEEDED(dev->SetFVF(D3DFVF_XYZ|D3DFVF_DIFFUSE|D3DFVF_TEX1)));
+    CheckModulation(shaders);
     printf("sector RGB555, fallback and RGB resolve");
     for(bool reference:{false,true}) {
         CBuildingPipeline::Material m{reference,true,true,false,true,{255,255,255,255},{1,0,0,0,0,1,0,0}};
@@ -212,7 +228,7 @@ void CheckBuildings() {
                 assert(SUCCEEDED(dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,data,sizeof(Vertex))));
             }));
             assert(SUCCEEDED(dev->EndScene()));
-            int result=reference ? std::min(255,(expected*255+64)/128) : expected;
+            int result=expected;
             if(m.textured) result=expected*129/128;
             Check(Pixel(back,8,8),result);
             float restored[16];
@@ -247,6 +263,8 @@ void CheckBuildings() {
     printf("\n");
     Reset();
 }
+#include "CheckTransparency.h"
+
 void CheckVehicleAlpha() {
     assert(pipeline.Open(dev));
     alignas(void*) BYTE mat[16]{};
@@ -289,7 +307,17 @@ void CheckVehicleAlpha() {
             assert(SUCCEEDED(dev->SetPixelShader(shader)));
             assert(SUCCEEDED(dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,quad,sizeof(Vertex))));
             assert(SUCCEEDED(dev->EndScene()));
-            Check(Pixel(back,8,8),(194*alpha+30*(255-alpha)+127)/255,1);
+            const int first=(194*alpha+30*(255-alpha)+127)/255;
+            Check(Pixel(back,8,8),first,1);
+            // A second pane in front of the first. Both the straight and
+            // premultiplied paths must attenuate the background exactly once.
+            for(auto& v:quad) v.color=D3DCOLOR_ARGB(76,140,120,60);
+            mat[11]=76;
+            assert(SUCCEEDED(dev->BeginScene()));
+            assert(SUCCEEDED(dev->SetPixelShader(pipeline.VehicleShader(mat))));
+            assert(SUCCEEDED(dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,quad,sizeof(Vertex))));
+            assert(SUCCEEDED(dev->EndScene()));
+            Check(Pixel(back,8,8),(60*76+first*179+127)/255,2);
         }
     }
     dev->SetTexture(0,nullptr);
@@ -458,6 +486,7 @@ int main() {
     CheckPedLighting();
     CheckBuildings();
     CheckVehicleAlpha();
+    CheckTransparency();
     CheckReflections();
     assert(pipeline.Open(dev));
     enabled=true; bloom=true; intensity=1; renderPasses=2;

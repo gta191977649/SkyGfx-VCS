@@ -3,10 +3,13 @@
 #include "BuildingPipeline.h"
 #include "VisualStyle.h"
 #include "Brightness.h"
+#include "Water.h"
 #include "LightEffects.h"
 #include "ColourCorrection.h"
 #include "Radar.h"
 #include "Sun.h"
+#include "Clouds.h"
+#include "Rain.h"
 #include "PedPipeline.h"
 #include "VehicleLighting.h"
 #include <cmath>
@@ -256,6 +259,33 @@ void LoadSettings() {
 }
 
 #include "Pipelines.h"
+#include "Effects.h"
+#include "CloudHooks.h"
+#include "ParticleSystem.h"
+CParticleSystemMgr particleSystems;
+class CParticle {
+public:
+    static bool CalcScreenCoors(BYTE* frame) {
+        // CParticle::Render, EE 0x1ead88. Keep the live particle in place.
+        auto* particle=Field<BYTE*>(frame,0xa8);
+        auto position=Field<TimeCycle::Direction>(particle,0);
+        const int type=Field<int>(frame,0x44);
+        bool reference=visualStyle.Selected() && Read<int>(0xcaf9f0)==1 &&
+                       !pipeline.reflecting && unsigned(type)<90;
+        if(reference && type==89) position.z+=Field<float>(particle,0x3c); // FLOOR_HIT
+        auto& screen=Field<TimeCycle::Direction>(frame,0x268);
+        auto& width=Field<float>(frame,0x294);
+        auto& height=Field<float>(frame,0x2b4);
+        if(!Call<bool>(0x3ac9fc,&position,&screen,&width,&height,true)) return false;
+        Clouds::Projection lens;
+        if(reference && screen.z>0 && CClouds::GetProjection(lens)) {
+            const auto extent=lens.SpriteScale(1.f/screen.z);
+            width=extent.x;
+            height=extent.y;
+        }
+        return true;
+    }
+};
 void Close() { pedestrians.Close(); display.Close(); post.Close(); pipeline.Close(); }
 bool Render() {
     static bool pressed=false;
@@ -271,6 +301,7 @@ bool Render() {
     }
     const int style=Read<int>(0xcaf9f0);
     const bool calibrated=visualStyle.Selected() && style==1;
+    particleSystems.Update(calibrated);
     // The style owns colour correction even when temporal effects are off.
     if((!enabled && !calibrated) || (style!=1 && !trails) || GetTickCount64()<retry) return false;
     Device* d=Read<Device*>(0x2561368);
@@ -285,7 +316,11 @@ bool Render() {
 void UpdateSunDirection() {
     // Reacquire the same entry the caller saved before the displaced MOV.
     auto direction=Call<TimeCycle::Direction*>(0x3a954f);
-    if(visualStyle.Selected() && Read<int>(0xcaf9f0)==1)
+    const bool calibrated=visualStyle.Selected() && Read<int>(0xcaf9f0)==1;
+    // The halo update consumes the last outdoor draw. Drop a stale mask
+    // when changing styles or when the game skips the sky indoors.
+    if(game[0x1da6b64] && (!calibrated || !Call<bool>(0x3abd36))) game[0x1da6b64]=0;
+    if(calibrated)
         *direction=TimeCycle::SunDirection(Read<BYTE>(0x19a7c7c),Read<BYTE>(0x19a7c7d),
                                          Read<int16_t>(0x19a7c80));
     Call(0x3a6813,direction);
@@ -325,7 +360,7 @@ void RenderPed(BYTE* frame) {
         if(!seen[slot][lit]) Log("Ped lighting %d, GS material=%d, first-bone normal=%d",slot,int(lit),int(changed && slot!=2));
         seen[slot][lit]=true;
     }
-    CRenderer::Draw(header,mesh);
+    Transparency::DrawObject(header,mesh,lit);
     if(lit) d->SetPixelShader(pixel);
     if(changed) d->SetVertexShader(source);
     Release(pixel);
@@ -341,6 +376,9 @@ HRESULT SetColourCorrection(void*,UINT reg,const float* input,UINT count) {
 }
 
 #include "BrightnessHooks.h"
+#include "WaterHooks.h"
+
+#include "RainHooks.h"
 
 bool Install() {
     if(build==GameBuild::Unknown) return false;
@@ -415,6 +453,39 @@ bool Install() {
                    {0x69a1d5,"488d5548488d0da0bd3001e8bf99d0ff488d5524488d4d48e85442d1ff"},uintptr_t(BrightnessHooks::DrawFadeRectangle)),
         SelectSite({0x808e4b,"813dbfd01a01ff0000007e118b05b7d01a0183e85a"},
                    {0x808eab,"813d5fd01a01ff0000007e118b0557d01a0183e85a"},uintptr_t(BrightnessHooks::Overlay)),
+        SelectSite({0x7c0c96,"f30f100dc25a5e01f30f58c80f28c1f30f1105b35a5e01"},
+                   {0x7c0ce6,"f30f100d725a5e01f30f58c80f28c1f30f1105635a5e01"},uintptr_t(CClouds::UpdatePosition)),
+        SelectSite({0x7c0cf9,"8b05655a5e01f3480f2ac8f30f58c80f28c1f3480f2cc089054e5a5e01"},
+                   {0x7c0d49,"8b05155a5e01f3480f2ac8f30f58c80f28c1f3480f2cc08905fe595e01"},uintptr_t(CClouds::Update)),
+        SelectSite({0x7bf9f8,"33d2b90c000000e8e01ebfff"},
+                   {0x7bfa48,"33d2b90c000000e8901ebfff"},uintptr_t(CClouds::Render)),
+        SelectSite({0x7c5413,"488d9588000000488bc8e8da75beff"},
+                   {0x7c5463,"488d9588000000488bc8e88a75beff"},uintptr_t(CClouds::ProjectCorona)),
+        SelectSite({0x87224f,"8b1593cfc701488d0d9407c801e8fd40b3ff"},
+                   {0x8722af,"8b1533cfc701488d0d3407c801e89d40b3ff"},uintptr_t(RainHooks::TransformRainStreaks)),
+        SelectSite({0x86fdd4,"4c8d8598000000488d5568b955000000e8fda5b3ff"},
+                   {0x86fe34,"4c8d8598000000488d5568b955000000e89da5b3ff"},uintptr_t(RainHooks::AddRain<0>)),
+        SelectSite({0x86fed8,"4c8d8598000000488d5568b955000000e8f9a4b3ff"},
+                   {0x86ff38,"4c8d8598000000488d5568b955000000e899a4b3ff"},uintptr_t(RainHooks::AddRain<1>)),
+        SelectSite({0x86ff9f,"4c8d8598000000488d5568b955000000e832a4b3ff"},
+                   {0x86ffff,"4c8d8598000000488d5568b955000000e8d2a3b3ff"},uintptr_t(RainHooks::AddRain<2>)),
+        SelectSite({0x813c36,"488b85a8000000f30f1000e8b93fb9ff"},
+                   {0x813c96,"488b85a8000000f30f1000e8593fb9ff"},uintptr_t(RainHooks::RenderParticle)),
+        SelectSite({0x813c82,"488d9568020000488bc8e86b8db9ff"},
+                   {0x813ce2,"488d9568020000488bc8e80b8db9ff"},uintptr_t(CParticle::CalcScreenCoors)),
+        WaterHooks::SiteForBuild(),
+        SelectSite({0x84054f,"440fb64c0a6e488b85e0000000460fb644006d430fb654136c8bcbe8e63eb6ff"},
+                   {0x8405af,"440fb64c0a6e488b85e0000000460fb644006d430fb654136c8bcbe8863eb6ff"},uintptr_t(C3dMarkers::RegisterCorona)),
+        SelectSite({0x923a30,"e877f9a7ff0fb7c0f30f2ac0f30f5e0530622200f30f5905a4f42400"},
+                   {0x923a90,"e817f9a7ff0fb7c0f30f2ac0f30f5e05d0612200f30f590544f42400"},uintptr_t(CExplosion::GetFlameAngle)),
+        SelectSite({0x923b78,"488d95e8010000b90d000000e83676a8ff"},
+                   {0x923bd8,"488d95e8010000b90d000000e8d675a8ff"},uintptr_t(CExplosion::AddFlame<true>)),
+        SelectSite({0x923cd3,"488d9518020000b90d000000e8db74a8ff"},
+                   {0x923d33,"488d9518020000b90d000000e87b74a8ff"},uintptr_t(CExplosion::AddFlame<false>)),
+        SelectSite({0x6a4a6c,"488b85e0000000488b4858e8a5a5d0ff"},
+                   {0x6a4abc,"488b85e0000000488b4858e855a5d0ff"},uintptr_t(Transparency::RenderAtomic)),
+        SelectSite({0x87dc67,"488b4508f30f104808488b4548488b4858e8c830b3ff"},
+                   {0x87dcc7,"488b4508f30f104808488b4548488b4858e86830b3ff"},uintptr_t(Transparency::RenderFadingAtomic)),
     };
     for(auto& s:sites) if(!s.Prepare()) {
         Log("Unexpected instructions at +%zx. Patch disabled.",s.rva);
@@ -433,6 +504,11 @@ bool Install() {
     // regardless of whether the optional overlay ran.
     for(auto& site:sites) {
         BrightnessHooks::Prepare(site);
+        WaterHooks::Prepare(site);
+        if(site.function==uintptr_t(CClouds::ProjectCorona)) {
+            memmove(site.replacement+3,site.replacement,12);
+            memcpy(site.replacement,"\x48\x89\xea",3); // RDX = native frame
+        }
         if(site.function==uintptr_t(Get2dEffect)) {
             memmove(site.replacement+3,site.replacement,12);
             memcpy(site.replacement,"\x8b\x55\x04",3); // EDX = effect index
@@ -442,7 +518,17 @@ bool Install() {
             memmove(site.replacement+6,site.replacement,12);
             memcpy(site.replacement,"\x8b\x8d\x04\x02\x00\x00",6);
         }
-        if(site.function==uintptr_t(RenderVehicle) || site.function==uintptr_t(RenderBuilding) ||
+        if(site.function==uintptr_t(CParticle::CalcScreenCoors) ||
+           site.function==uintptr_t(C3dMarkers::RegisterCorona) ||
+           site.function==uintptr_t(CExplosion::AddFlame<true>) ||
+           site.function==uintptr_t(CExplosion::AddFlame<false>) ||
+           site.function==uintptr_t(RainHooks::RenderParticle) ||
+           site.function==uintptr_t(RainHooks::AddRain<0>) ||
+           site.function==uintptr_t(RainHooks::AddRain<1>) ||
+           site.function==uintptr_t(RainHooks::AddRain<2>) ||
+           site.function==uintptr_t(Transparency::RenderAtomic) ||
+           site.function==uintptr_t(Transparency::RenderFadingAtomic) ||
+           site.function==uintptr_t(RenderVehicle) || site.function==uintptr_t(RenderBuilding) ||
            site.function==uintptr_t(RenderPed) || site.function==uintptr_t(AddLight<0x640>) ||
            site.function==uintptr_t(AddLight<0x5e0>)) {
             // Pass the native callback frame (mov rcx, rbp) before the call.
@@ -475,8 +561,11 @@ extern "C" __declspec(dllexport) void VCSPLUGIN_Init(const VCSPLUGIN_Context* ct
     startupStyle=Option("SkyGfxPS2",0)!=0;
     brightness=CBrightness(Option("Brightness",CBrightness::Default,CBrightness::Maximum));
     lightEffects.Load();
+    particleSystems.Initialise();
     Log("SKYGFX-PS2 brightness %d",brightness.Value());
     yCbCrCorrection=ReadYCbCrCorrection();
+    Transparency::LoadSettings();
+    Log("SKYGFX-PS2 tree alpha: %s",Transparency::treeDualPass ? "librw dual pass" : "GS KEEP");
     enabled=Option("Enabled",1);
     key=Option("ToggleKey",VK_F9,255);
     char mode[32];
@@ -508,5 +597,5 @@ extern "C" __declspec(dllexport) void VCSPLUGIN_Init(const VCSPLUGIN_Context* ct
     intensity=Option("Intensity",100,200)*.01f;
     sunScale=Option("SunScale",100,200)*.01f;
     history=Option("History",32,128)/255.f;
-    Log("SkyGfx 0.10.0 x64. Graphics patch %s", Install()?"ready":"disabled");
+    Log("SkyGfx 0.11.0 x64. Graphics patch %s", Install()?"ready":"disabled");
 }

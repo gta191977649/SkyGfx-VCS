@@ -14,7 +14,7 @@ The default RadiosityMode=SkyGfx uses the light strips from skygfx_vc CMBlur::Ra
 
 The normal timecycle path in SLUS_215.90 inverts the RGB values at 0x1CE420. The code at 0x1ED240 inverts them again. The packed sprite colour is shifted right by one at 0x40C718. A white copy therefore uses 127/128. The copy exponent at 0x48654C is 9. The display setup at 0x21CB34 selects 640 by 448. ColourFilter.hlsl uses one 512 by 512 snapshot for the three sequential blends and the additive tint. The history pass uses the shifted previous colour. D3D9 texture sampling, the current host projection and the host frame cadence still differ from a GS.
 
-For matching textured sectors the shader truncates the modulated byte product after dividing by 128. It leaves the host alpha and fog paths intact. The sector identification check is per vertex. It does not prove every model came from the console sector format.
+Both SKYGFX-PS2 world shaders truncate the modulated RGB byte product after dividing by 128. Untextured draws use the lit vertex colour directly. It leaves the host alpha and fog paths intact. The sector identification check is per vertex. It does not prove every model came from the console sector format.
 
 ## Evidence from SLUS_215.90
 

@@ -37,7 +37,7 @@ void CheckText(const char* root,int language,const char* file) {
     assert(checked==2 && raw==unchanged);
     printf("%s label and option checks OK\n",file);
 }
-void CheckYCbCrConfig() {
+void CheckConfig() {
     const std::string defaults(reinterpret_cast<const char*>(defaultConfig),sizeof defaultConfig);
     assert(defaults.find("\nYCbCrCorrectio=1")!=std::string::npos);
     assert(defaults.find("\nStudioRange=")==std::string::npos);
@@ -47,6 +47,16 @@ void CheckYCbCrConfig() {
     auto set=[](const char* key,const char* value){
         assert(WritePrivateProfileStringA("SkyGfx",key,value,files.cfg_path));
     };
+    assert(defaults.find("\nTreeDualPass=1")!=std::string::npos);
+    auto checkTree=[&](const char* value,bool expected) {
+        set("TreeDualPass",value);
+        Transparency::LoadSettings();
+        assert(Transparency::treeDualPass==expected);
+    };
+    checkTree("0",false);
+    checkTree(nullptr,true);
+    checkTree("1",true);
+    puts("Tree dual pass default and overrides OK");
     assert(ReadYCbCrCorrection());
     set("StudioRange","0");
     assert(!ReadYCbCrCorrection());
@@ -89,7 +99,111 @@ void CheckBrightness() {
     assert(VehicleLighting::FindLight(3,peaks,.9f,1.f,.7f)==0);
     puts("Brightness steps, fade, ambient and local light selection OK");
 }
+static void CheckClouds() {
+    using namespace Clouds;
+    Weather clear{},overcast{0,1,0},fog{1,0,0},extra{0,0,1},transition{.25f,.5f,.75f};
+    assert(clear.Valid() && clear.LowCloudIntensity()==1 && clear.FluffyCloudAlpha()==160);
+    assert(!fog.FluffyCloudAlpha() && !extra.FluffyCloudAlpha());
+    assert(overcast.FluffyCloudAlpha()==160 && overcast.LowCloudIntensity()==0);
+    assert(transition.FluffyCloudAlpha()==40 && transition.LowCloudIntensity()==.25f);
+    assert(!GetSunLight(extra,0,0,0).blocked && !GetSunLight(fog,0,0,0).blocked);
+    auto cloudy=GetSunLight(overcast,0,0,0);
+    assert(cloudy.blocked && !cloudy.red && cloudy.intensity==0);
+    assert(GetSunLight(clear,63.99f,0,0).blocked && !GetSunLight(clear,0,64,0).blocked);
+    assert(GetSunLight(clear,212,0,0).red && !GetSunLight(clear,213,0,0).red);
+    assert(GetSunLight(clear,479,0,0).intensity>0 && GetSunLight(clear,0,480,0).intensity==0);
+    // Match the focal lengths measured from the reference matrix and
+    // preserve the mask for the same view ray at different output sizes.
+    for(float aspect:{1.25f,4.f/3.f,16.f/9.f}) {
+        float plane=std::tan(28.f*3.14159265f/180.f)*aspect/(4.f/3.f);
+        float adjusted=std::atan(plane)*360.f/3.14159265f;
+        auto scale=Projection::ScreenScale(1280,720,aspect,56,adjusted,56);
+        // Adjacent representable FOV values must not switch cloud size
+        // or the sun mask. Test both sides of the native base lens.
+        for(float field:{std::nextafter(56.f,0.f),56.f,std::nextafter(56.f,90.f)}) {
+            auto sky=Projection::CloudScale(1280,720,aspect,field,adjusted,56,false);
+            assert(std::abs(sky.x-scale.x)<1.e-6f && std::abs(sky.y-scale.y)<1.e-6f);
+            assert(GetSunLight(clear,63.f*sky.x/scale.x,0,0).blocked);
+            auto scripted=Projection::CloudScale(1280,720,aspect,field,field,56,true);
+            assert(scripted.x==.5f);
+        }
+        auto extent=scale.SpriteScale(1.f/150);
+        for(float size:{30.f,40.f,55.f,107.f,202.f,320.f}) {
+            assert(std::abs(extent.x*size*scale.x-size*480/150)<.001f);
+            assert(std::abs(extent.y*size*scale.y-size*448/150)<.001f);
+        }
+        float x=scale.x*640/plane,y=scale.y*360*aspect/plane;
+        assert(std::abs(x-457.01f)<.01f && std::abs(y-426.54f)<.01f);
+        assert(GetSunLight(clear,x*.08311f,-y*.07495f,0).blocked);
+    }
+    auto sun=GetSunLight(clear,0,0,0);
+    auto rim=GetSunLight(clear,0,120,.1f);
+    assert(sun.red==200 && rim.red==150 && std::abs(rim.angle-.2292037f)<.00001f);
+    assert(GetSunLight(transition,0,240,0).intensity==.25f);
+    Colour base{100,50,0};
+    auto warm=base.Illuminate(sun.intensity);
+    assert(warm.r==255 && warm.g==190 && warm.b==190);
+    assert(base.Scale(.25f).g==12 && base.Illuminate(.5f).b==95);
+    assert(GetRotation(65536,.5f)==.5f && GetRotation(32768,0)==3.14f);
+    for(float wind:{0.f,.25f,.5f,.7f,1.f,2.f}) {
+        for(unsigned hz:{24u,30u,60u,90u,120u,144u,165u,240u,0u}) {
+            Rotation spin;
+            Drift drift;
+            float angle=1.5f;
+            unsigned turn=0;
+            for(unsigned n=0;n<10*(hz ? hz : 60u);++n) {
+                const float ticks=30.f/(hz ? hz : (n%2 ? 40u : 120u));
+                angle=drift.Advance(angle,wind*.001f*ticks);
+                turn=spin.Advance(turn,wind,ticks);
+                assert(spin.Advance(turn,wind,0)==turn && drift.Advance(angle,0)==angle);
+            }
+            assert(std::abs(angle-(1.5f+wind*.3f))<.000001f);
+            assert(turn==300*unsigned(18.f+50.f*wind));
+        }
+    }
+    // Exercise an abrupt weather change and a camera turn at the same
+    // game times. Keep the fractional state across both boundaries.
+    for(unsigned hz:{30u,60u,120u,144u}) {
+        Rotation spin;
+        Drift drift;
+        float angle=1.5f;
+        uint32_t turn=0;
+        for(unsigned frame=0;frame<10*hz;frame++) {
+            const auto second=frame/hz;
+            const float wind=second<3 ? .25f : second<6 ? 2.f : .7f;
+            const float ticks=30.f/hz;
+            const float heading=second<6 ? 1.7f : -1.f;
+            angle=drift.Advance(angle,wind*std::sin(heading-.85f)*.001f*ticks);
+            turn=spin.Advance(turn,wind,ticks);
+        }
+        const float expected=1.5f+.001f*(90*2.25f*std::sin(.85f)-120*.7f*std::sin(1.85f));
+        assert(std::abs(angle-expected)<.000001f);
+        assert(turn==90*(30+118)+120*53);
+    }
+    puts("Cloud visibility, halo, tint, highlights and rotation OK");
+}
 int main(int argc,char** argv) {
+    CheckClouds();
+    for(int hz:{30,60,120,144}) {
+        Rain::Emission emission;
+        int count=0;
+        for(int i=0;i<hz*10;++i) count+=emission.Advance(30.f/hz);
+        assert(count==300 && emission.Advance(0)==0);
+    }
+    for(unsigned a=0;a<256;a++) {
+        Rain::Vertex v[5]{};
+        v[2].position={3,4,10};
+        v[2].colour=0xff000000u|a;
+        v[3].v=4;
+        Rain::SetStreak(v,{0,0,0});
+        auto b=std::min(255,int(a*3.5f));
+        assert(v[2].colour==(0xff000000u|unsigned(b)|(b*170/256)*0x10100u));
+        assert(std::abs(v[0].position.z-10-11/std::sqrt(1.01f))<.0001f);
+        assert(std::abs(v[1].position.x-10.2f)<.0001f && v[3].v==4);
+        Rain::SetStreak(v,{3,4,0});
+        assert(std::isfinite(v[0].position.x) && v[3].position.y==13);
+    }
+    puts("Rain streak colour and orientation OK");
     CheckBrightness();
     assert(argc==2);
     for(int hour=0;hour<24;hour++) {
@@ -108,7 +222,7 @@ int main(int argc,char** argv) {
     assert(VehicleLighting::ReflectionAlpha(.3f)==19.f/128);
     assert(VehicleLighting::ReflectionAlpha(3.f)==127.f/128);
     puts("Sun path, reflection phase and GS FIX checks OK");
-    CheckYCbCrConfig();
+    CheckConfig();
     const char* languages[]={"american","french","german","italian","spanish",nullptr,
         "russian","ukrainian","czech",nullptr,nullptr,"chinese","persian","portuguese"};
     for(int i=0;i<14;i++) if(languages[i]) CheckText(argv[1],i,languages[i]);

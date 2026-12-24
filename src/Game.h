@@ -33,7 +33,7 @@ GameBuild IdentifyBuild(uint64_t hash) {
         default: return GameBuild::Unknown;
     }
 }
-bool Supported(const VCSPLUGIN_Context* ctx) {
+[[maybe_unused]] bool Supported(const VCSPLUGIN_Context* ctx) {
     static_assert(sizeof(void*)==8 && VCSPLUGIN_API_VERSION==2);
     if(!ctx || ctx->api_version!=VCSPLUGIN_API_VERSION ||
        ctx->struct_size<sizeof(VCSPLUGIN_Context)) {

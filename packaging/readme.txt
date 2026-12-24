@@ -1,4 +1,4 @@
-SkyGfx v0.10.0 for GTA Vice City Stories 20th Anniversary Edition
+SkyGfx v0.11.0 for GTA Vice City Stories 20th Anniversary Edition
 Windows x64 | Direct3D 9 | Original and fast_fix2
 Author: nurupo
 Contact: episodes27@gmail.com
@@ -33,8 +33,11 @@ closed. Enabled controls the patch. Trails controls smear and history.
 Windowed=2 follows the game's preference. Use 1 for windowed or 0 for
 fullscreen.
 
-SKYGFX-PS2 keeps building lighting and display colour correction active
-with Trails off. Turn Trails on for the full post-processing effects.
+SKYGFX-PS2 keeps clouds, rain, tree transparency, water, building lighting
+and display colour correction active with Trails off. Turn Trails on
+for the full post-processing effects. TreeDualPass=1 reduces fringes
+between leaves. Set it to 0 for the single-pass PS2 alpha test.
+No additional textures or particle profile are required.
 The brightness slider adjusts gameplay without changing menu brightness.
 The original PSP, PS2 and PC styles remain available.
 
@@ -44,6 +47,7 @@ RadiosityMode=SkyGfx
 MaterialPipeline=VCSPC
 EnvMapSize=256
 WorldPipeline=1
+TreeDualPass=1
 VehiclePipeline=1
 EnvironmentMapping=1
 LeedsEnvMult=0.4
@@ -64,7 +68,7 @@ History uses a fixed 32/255 contribution per PS2 frame by default.
 Native Motion Blur suppresses the extra history pass.
 
 Check plugins\loader.log for VCSPLUGIN_Init and plugins\SkyGfx.log for
-"SkyGfx 0.10.0 x64. Graphics patch ready". An unknown game build or
+"SkyGfx 0.11.0 x64. Graphics patch ready". An unknown game build or
 unexpected instructions will disable the patch. A game update can overwrite
 the loader. Check both audio DLLs again after updating the game.
 

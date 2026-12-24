@@ -1,4 +1,6 @@
-# SkyGfx v0.10.0 rendering notes
+# SkyGfx v0.11.0 rendering notes
+
+See [the release notes](Release-0.11.0.md), [clouds and rain](Clouds.md), [particle systems](Particles.md) and [transparency](Transparency.md).
 
 For SKYGFX-PS2 see [the comparison report](Parity.md), [building lighting](BuildingLighting.md), [display colour](DisplayColour.md), [solar calculations](SunAudit.md), [character lighting](PedAudit.md) and [materials](MaterialAudit.md).
 
@@ -35,10 +37,43 @@ Vehicle brightness can differ from VCSPC, particularly in fog.
   0x6000 is tested via the host's CVisibilityPlugins::GetAtomicId accessor.
   The host may set different flags from VCSPC.
 * BuildingVS uses the prelight, material colour, timecycle multiplier and
-  surface ambient. BuildingPS scales RGBA by 255/128. The base UV transform
-  is applied when present. Native texture decoding, fog, draw distance, water,
+  surface ambient. The legacy BuildingPS scales RGBA by 255/128.
+  SKYGFX-PS2 uses the RGB product below and preserves normalized alpha.
+  The base UV transform is applied when present. Native texture decoding, fog, draw distance, water,
   Road Gloss and the independent sun correction stay in place. VCSPC-specific
   YCoCg texture assets and its flare definition file are outside this port.
+
+## SKYGFX-PS2 modulation and blending
+
+The two world paths, supported skinned meshes and the calibrated rigid
+vehicle shader share `TextureModulation.hlsl`. Each RGB channel uses
+`min(255, floor(vertexByte * textureByte / 128))`. The shader rounds its
+normalized inputs to the nearest byte before multiplication. This gives
+128 as the neutral input and saturates bright products. The RGB555 check
+selects vertex lighting only. Previously, a fallback or a mixed triangle
+could use a floating-point product or twice the normalized product.
+
+An untextured world or calibrated rigid draw skips texture modulation.
+In the PS2 glass capture, PRIM 0x6C has TME clear even though TEX0
+retains a previously bound texture. Sampling a white placeholder would
+multiply the lit RGB by 255/128. Vehicle glass still premultiplies
+the fogged RGB once when the host uses ONE and INVSRCALPHA.
+
+The converted alpha inputs already use the full normalized range. For
+straight alpha, SRCALPHA and INVSRCALPHA interpolate the source and
+destination. Treating coverage like a GS RGB byte would make half-covered
+leaves nearly opaque. See [coverage and depth](Transparency.md) for the
+dual-pass thresholds and KEEP exceptions. [Water](Water.md) uses FIX.
+The GS radiosity path in VCS subtracts a threshold, filters light strips
+and adds the result. The San Andreas double-destination subtraction
+example does not describe these VCS draws.
+
+The D3D9 tests cover the 65,536 vertex/texture byte combinations on each
+world path and repeat with texturing disabled. A blue-over-green sweep
+checks all 256 material alpha inputs across the tree split. The desktop
+blend differed by at most one byte from the GS material packing and
+signed shift in this probe. These checks do not establish identical
+sampling, interpolation, sorting or framebuffer alpha on both machines.
 
 ## Optional Leeds materials and shared frame passes
 
@@ -65,13 +100,17 @@ The port uses camera-sized snapshots and full-range UVs instead of padding the t
 
 ## Compatibility
 
-The loader checks the API, image size and binary identity. The plugin verifies all 14 displaced instruction ranges before writing any. The three new call sites are shown as image offsets.
+The loader checks the API, image size and binary identity. The plugin verifies all displaced instruction ranges before writing any. Selected call sites are shown as image offsets.
 
 | Call | Original | fast_fix2 |
 | --- | --- | --- |
 | Scene and reflection | 0x69af17 | 0x69af67 |
 | Vehicle mesh | 0x6c048b | 0x6c04db |
 | Building mesh | 0x6c0aaf | 0x6c0aff |
+| Arrow corona | 0x84054f | 0x8405af |
+| Molotov angle | 0x923a30 | 0x923a90 |
+| Molotov ring | 0x923b78 | 0x923bd8 |
+| Molotov centre | 0x923cd3 | 0x923d33 |
 
 Keep the offsets and native callback frame layouts tied to the supported builds. The device reset and post shutdown sites release private shaders, frames and render targets. The reflection raster remains owned by the game. Existing configuration files keep their values. See SkyGfx.cfg for optional keys. Leeds follows the native raster size.
 

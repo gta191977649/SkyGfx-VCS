@@ -92,8 +92,10 @@ The PS2 pool at `0x512560` has 56 entries of 0x90 bytes. Inspect ID +0x20, size 
 
 The PS2 update at `0x27BFF8` and x64 update at `0x7C8850` both approach the target by 15 times the game time step per update, reducing the visible alpha toward zero under occlusion. Camera changes start a three-update counter that allows immediate fade-in (`0x27C308` and `0x7C8600`). The shared brightness term recovers by 0.03 times the step up to 1 and loses 0.06 times the step down to 0.6 on the visible ID 2 path. Preserve this mechanism. A second fade would change its timing. The PS2 line-of-sight path also checks map bounds before the query.
 
-One open difference concerns clouds. The PS2 resets `0x4878AC` at `0x18CEF4` and can set it at `0x18DA34` when a projected cloud centre falls within 64 projection units of the sun. The x64 code clears `0x1DA6B64` at `0x7BF2BF` and tests it at `0x7C88A1`. A direct RIP-relative reference search found no matching set operation or reader of the projected sun coordinates written at `0x7C1923–0x7C1952`. Indirect writes remain possible. Verify actual cloud coverage before changing this path.
+## Cloud rendering
 
-## Runtime checks still needed
+The stock anniversary builds load the five cloud textures and update both angles. Their sky pass clears the sun mask without projecting the cloud layers. SkyGfx restores the missing draws for SKYGFX-PS2. [Cloud rendering](Clouds.md) describes the projection, timecycle inputs, halo behavior and runtime checks.
 
-Use gameplay outside scripted cameras and compare both corona records across clear sky, an intervening building, a cloud and a camera cut. Log the clock including seconds, both weather IDs, blend, active style, projection and time step alongside each frame. Include a case where Z crosses zero. Check the intermediate vectors and radii independently of the final window image. Post effects, display conversion, fog and differences in cloud placement can all change the visible halo. This audit does not establish pixel parity or runtime support for a second executable.
+## Remaining checks
+
+For camera cuts and building occlusion, compare both corona records during gameplay. Include a case where Z crosses zero. Check intermediate vectors and radii independently of the final window image. Post effects, display conversion, fog and differences in cloud placement can all change the visible halo.

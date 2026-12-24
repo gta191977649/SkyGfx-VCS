@@ -43,6 +43,7 @@ void AddAnExtraDirectionalLight(void*,float x,float y,float z,float r,float g,fl
 }
 
 #include "ReflectionBuffer.h"
+#include "Transparency.h"
 
 struct CRenderer {
     CReflectionBuffer buffer;
@@ -120,6 +121,7 @@ struct CRenderer {
                               : int(std::min(255.f,coeff*envMult*128))/255.f;
         const bool fixed=reference && visualStyle.Selected() && !chrome;
         if(fixed) alpha=VehicleLighting::ReflectionAlpha(coeff);
+        if(Transparency::Active()) alpha*=Field<BYTE*>(mesh,8)[11]/255.f;
         if(!alpha) return;
         auto d=device;
         IDirect3DBaseTexture9* previous=nullptr;
@@ -183,9 +185,12 @@ struct CRenderer {
         size_t args=isCar ? 0x210 : 0x280;
         auto header=Field<BYTE*>(frame,args+8);
         auto mesh=Field<BYTE*>(frame,isCar?0xa8:0x68);
+        // Window coverage remains active with TRAILS off. The original
+        // shader and the existing reflection switch stay independent.
+        const auto draw=isCar && vehicle && Transparency::Active() ? Transparency::DrawVehicle : Draw;
         if(!(isCar ? vehicle && FullPipeline() :
              CBuildingPipeline::IsEnabled(Read<int>(0xcaf9f0),world,enabled,visualStyle.Selected())) ||
-           !Open(Read<Device*>(0x2561368))) return Draw(header,mesh);
+           !Open(Read<Device*>(0x2561368))) return draw(header,mesh);
         auto atomic=Field<BYTE*>(frame,args);
         auto geometry=Field<BYTE*>(atomic,0x28);
         unsigned flags=Field<unsigned>(geometry,0x10);
@@ -203,7 +208,12 @@ struct CRenderer {
             std::memcpy(input.color,mat+8,4);
             if(input.reference) SetTextureMatrix(mat,input.uv);
             const CBuildingPipeline shaders{building,prelit,base,modulate};
-            if(shaders.Render(d,input,header,mesh,Draw)) ++buildings;
+            Transparency::RenderStates rw;
+            bool rendered=false;
+            Transparency::DrawFadingMesh(rw,input.calibrated,mat[11],[&] {
+                rendered=shaders.Render(d,input,header,mesh,Transparency::WorldDraw(atomic));
+            });
+            if(rendered) ++buildings;
             else Draw(header,mesh);
             return;
         }
@@ -231,10 +241,12 @@ struct CRenderer {
         ++cars;
         d->SetVertexShaderConstantF(60,params,registers);
         const bool lit=reference && visualStyle.Selected() && (flags&0x30)==0x30 && !(flags&8);
+        const bool calibrated=Transparency::Active();
         auto pixel=VehicleShader(mat);
         d->SetVertexShader(lit ? rigid : reference ? diffuse : car);
         d->SetPixelShader(lit ? (pixel==premultiplied ? rigidGlass : rigidPaint) : pixel);
-        Draw(header,mesh);
+        Transparency::RenderStates rw;
+        Transparency::DrawFadingMesh(rw,calibrated && pixel!=premultiplied,mat[11],[&]{ draw(header,mesh); });
         if(valid && environment && !reflecting && (flags&0x20)) {
             if(reference) EnvMapPass(atomic,header,mesh);
             else DrawReflection(header,mesh,GetEnvMapCoefficient(mat),false);
@@ -265,7 +277,11 @@ void RenderReflectionScene(int size,bool reference) {
         Call(0x3b1259,Read<int>(0x252e4bc),Read<int>(0x252e4c0),Read<int>(0x252e4c4),
             Read<int>(0x252e4c8),Read<int>(0x252e4cc),Read<int>(0x252e4d0),255);
     if(reference) Call(0x3a6f6b); // CClouds::RenderHorizon
-    else Call(0x3adb63); // CClouds::Render
+    else {
+        const BYTE blocked=game[0x1da6b64];
+        Call(0x3adb63); // CClouds::Render clears the main view's corona mask.
+        game[0x1da6b64]=blocked;
+    }
     width=w; height=h;
     memcpy(game+0x1da6768,sky,sizeof sky);
     Call(0x3b18e4,14,1);
