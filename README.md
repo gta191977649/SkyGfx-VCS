@@ -2,11 +2,22 @@
 
 PS2-style rendering for **GTA Vice City Stories 20th Anniversary Edition** on Windows x64.
 
-**[Download v0.11.0](https://github.com/gta191977649/SkyGfx-VCS/releases/tag/v0.11.0)** · [Installation](#how-to-install) · [All changes](docs/Release-0.11.0.md)
+**[Download v0.11.1](https://github.com/gta191977649/SkyGfx-VCS/releases/tag/v0.11.1)** · [Installation](#how-to-install) · [All changes](docs/Release-0.11.1.md)
 
 In **Options → Graphics Setup**, choose **Visual Style → SKYGFX-PS2** and set **Trails → ON**.
 
 ## Screenshots
+
+### Shop shadows and outdoor lights in v0.11.1
+
+Look at the tile joints next to the freezer and the ground between the steps and the awning post. Both fixes also work with Trails off.
+
+Both scenes use **SKYGFX-PS2**, **Trails ON** and `RadiosityMode=GS` on Fast Fix 2. Each pair uses the same camera. Click a frame for the full image.
+
+| Scene | v0.11.0 | v0.11.1 |
+| --- | :---: | :---: |
+| **19:06 · Fidl** | [![Dark blocks cover the tiles around the freezer](screenshots/v0.11.1/freezer-before.png)](screenshots/v0.11.1/freezer-before.png) | [![Tile joints remain visible under the freezer shadow](screenshots/v0.11.1/freezer-after.png)](screenshots/v0.11.1/freezer-after.png) |
+| **00:56 · Little Havana** | [![Dim ground beside the trailer steps](screenshots/v0.11.1/lamp-before.png)](screenshots/v0.11.1/lamp-before.png) | [![Warm pool of light under the awning](screenshots/v0.11.1/lamp-after.png)](screenshots/v0.11.1/lamp-after.png) |
 
 ### What changed in v0.11.0
 
@@ -51,9 +62,11 @@ Compare the sunlit wall and pavement on the right. Both captures use the same ca
 
 For **GTA Vice City Stories 20th Anniversary Edition x64** (original and fast_fix2).
 
+The [optional Fast Fix 2 update](https://github.com/gta191977649/SkyGfx-VCS/releases/download/v0.11.1/x64_fast_fix2.zip) includes the game executable and replaces the audio loader. If you choose to install it, follow the [backup and installation order](docs/Release-0.11.1.md#optional-game-update) first.
+
 1. Close the game. Extract **one** package next to `gta_vcs.exe`.
-   - **[Full](https://github.com/gta191977649/SkyGfx-VCS/releases/download/v0.11.0/SkyGfx-VCS-v0.11.0-Full-x64.zip)** for a fresh install. Back up `libmpg123-0.dll` first.
-   - **[Plugin](https://github.com/gta191977649/SkyGfx-VCS/releases/download/v0.11.0/SkyGfx-VCS-v0.11.0-Plugin-x64.zip)** if you already use [gtavcs20-plugin-loader](https://github.com/0xcds4r/gtavcs20-plugin-loader/releases/tag/v0.5.16) API v2.
+   - **[Full](https://github.com/gta191977649/SkyGfx-VCS/releases/download/v0.11.1/SkyGfx-VCS-v0.11.1-Full-x64.zip)** for a fresh install. Back up `libmpg123-0.dll` first.
+   - **[Plugin](https://github.com/gta191977649/SkyGfx-VCS/releases/download/v0.11.1/SkyGfx-VCS-v0.11.1-Plugin-x64.zip)** if you already use [gtavcs20-plugin-loader](https://github.com/0xcds4r/gtavcs20-plugin-loader/releases/tag/v0.5.16) API v2.
 2. Open **Options → Graphics Setup**. Set **Visual Style** to **SKYGFX-PS2** and **Trails** to **ON**.
 
 Press **F9** to toggle Trails. Settings are saved in `plugins/SkyGfx.cfg`.

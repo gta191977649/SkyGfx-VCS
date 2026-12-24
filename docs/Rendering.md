@@ -1,6 +1,6 @@
-# SkyGfx v0.11.0 rendering notes
+# SkyGfx v0.11.1 rendering notes
 
-See [the release notes](Release-0.11.0.md), [clouds and rain](Clouds.md), [particle systems](Particles.md) and [transparency](Transparency.md).
+See [the release notes](Release-0.11.1.md), [clouds and rain](Clouds.md), [particle systems](Particles.md) and [transparency](Transparency.md).
 
 For SKYGFX-PS2 see [the comparison report](Parity.md), [building lighting](BuildingLighting.md), [display colour](DisplayColour.md), [solar calculations](SunAudit.md), [character lighting](PedAudit.md) and [materials](MaterialAudit.md).
 

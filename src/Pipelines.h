@@ -22,6 +22,31 @@ void AddLight(BYTE* frame,void*,void*,float radius,float r,float g,float b,BYTE 
     Call(0x3ac56a,0,frame+Position,frame+Position+0x30,radius,r*scale,g*scale,b*scale,fog,shadows);
 }
 
+// SLUS_215.90 0x32ed38. Only the active static light shadow uses this
+// gain. Leave the point light, corona, off transition and dynamic lights alone.
+constexpr BYTE ShadowColour(BYTE channel,BYTE strength) {
+    return BYTE(std::min(255.f,channel*(strength*6.3f)/256.f));
+}
+// 0x389338 packs each vertex channel with >> 2. Type 2 uses ONE/ONE,
+// so alpha is irrelevant. Convert GS modulation (/128) to the host /255
+// multiplier before handing the colour to the unmodified shadow renderer.
+constexpr BYTE ShadowModulation(BYTE channel,BYTE strength) {
+    return BYTE(((ShadowColour(channel,strength)>>2)*255+64)/128);
+}
+bool StoreStaticShadow(BYTE* frame,unsigned id,void*,void*,float fx,float fy,float sx,float sy,
+                       short intensity,BYTE r,BYTE g,BYTE b,float z,float scale,float distance,
+                       bool temporary,float up) {
+    auto effect=Field<BYTE*>(frame,0x48);
+    if(visualStyle.Selected()) {
+        r=ShadowModulation(effect[12],effect[43]);
+        g=ShadowModulation(effect[13],effect[43]);
+        b=ShadowModulation(effect[14],effect[43]);
+        distance=40.f;
+    }
+    return Call<bool>(0x3acbff,id,BYTE(2),Field<void*>(effect,0x38),frame+0x68,
+                      fx,fy,sx,sy,intensity,r,g,b,z,scale,distance,temporary,up);
+}
+
 // CPointLights::GenerateLightsAffectingObject, SLUS_215.90 0x40e380.
 // The anniversary game already computes range and cone attenuation but
 // omits the final half intensity. Apply it once, before light selection.
@@ -44,6 +69,7 @@ void AddAnExtraDirectionalLight(void*,float x,float y,float z,float r,float g,fl
 
 #include "ReflectionBuffer.h"
 #include "Transparency.h"
+#include "Interior.h"
 
 struct CRenderer {
     CReflectionBuffer buffer;
@@ -383,7 +409,10 @@ void CRenderer::RenderEnvTex() {
             size,maps,buildings,cars,reflections,matFX,fromFrame ? "frame" : "camera");
 }
 void RenderScene() {
-    Call(0x3ab75f);
+    if(Transparency::Active())
+        interiors.Render(reinterpret_cast<BYTE**>(game+0x24f9540),Read<int>(0x24f953c),
+                         []{ Call(0x3ab75f); });
+    else Call(0x3ab75f);
     pipeline.RenderEnvTex();
     Call(0x3b2a28);
 }

@@ -14,6 +14,7 @@
 #include "VehicleLighting.h"
 #include <cmath>
 #include <algorithm>
+#include <vector>
 #include "Shaders.h"
 #include "Defaults.h"
 
@@ -445,6 +446,8 @@ bool Install() {
                    {0x7c3516,"e8d596beff8b5504488bc8e8e931beff"},uintptr_t(Get2dEffect)),
         SelectSite({0x7c26ca,"4c8d8570060000488d954006000033c9e88b9ebeff"},
                    {0x7c271a,"4c8d8570060000488d954006000033c9e83b9ebeff"},uintptr_t(AddLight<0x640>)),
+        SelectSite({0x7c2b20,"4c8d4d68488b45484c8b4038b2028bcfe8caa0beff"},
+                   {0x7c2b70,"4c8d4d68488b45484c8b4038b2028bcfe87aa0beff"},uintptr_t(StoreStaticShadow)),
         SelectSite({0x7c3d25,"4c8d8510060000488d95e005000033c9e83088beff"},
                    {0x7c3d75,"4c8d8510060000488d95e005000033c9e8e087beff"},uintptr_t(AddLight<0x5e0>)),
         SelectSite({0x699fbe,"0fb605734b710185c07510813d41bf3101000100000f8d59020000"},
@@ -505,6 +508,11 @@ bool Install() {
     for(auto& site:sites) {
         BrightnessHooks::Prepare(site);
         WaterHooks::Prepare(site);
+        if(site.function==uintptr_t(StoreStaticShadow)) {
+            // Keep arguments 5-17 on the existing call stack. RCX = frame, EDX = ID.
+            memmove(site.replacement+5,site.replacement,12);
+            memcpy(site.replacement,"\x48\x89\xe9\x89\xfa",5);
+        }
         if(site.function==uintptr_t(CClouds::ProjectCorona)) {
             memmove(site.replacement+3,site.replacement,12);
             memcpy(site.replacement,"\x48\x89\xea",3); // RDX = native frame
@@ -565,6 +573,7 @@ extern "C" __declspec(dllexport) void VCSPLUGIN_Init(const VCSPLUGIN_Context* ct
     Log("SKYGFX-PS2 brightness %d",brightness.Value());
     yCbCrCorrection=ReadYCbCrCorrection();
     Transparency::LoadSettings();
+    interiors.Load();
     Log("SKYGFX-PS2 tree alpha: %s",Transparency::treeDualPass ? "librw dual pass" : "GS KEEP");
     enabled=Option("Enabled",1);
     key=Option("ToggleKey",VK_F9,255);
@@ -597,5 +606,5 @@ extern "C" __declspec(dllexport) void VCSPLUGIN_Init(const VCSPLUGIN_Context* ct
     intensity=Option("Intensity",100,200)*.01f;
     sunScale=Option("SunScale",100,200)*.01f;
     history=Option("History",32,128)/255.f;
-    Log("SkyGfx 0.11.0 x64. Graphics patch %s", Install()?"ready":"disabled");
+    Log("SkyGfx 0.11.1 x64. Graphics patch %s", Install()?"ready":"disabled");
 }

@@ -1,4 +1,4 @@
-SkyGfx v0.11.0 for GTA Vice City Stories 20th Anniversary Edition
+SkyGfx v0.11.1 for GTA Vice City Stories 20th Anniversary Edition
 Windows x64 | Direct3D 9 | Original and fast_fix2
 Author: nurupo
 Contact: episodes27@gmail.com
@@ -68,7 +68,7 @@ History uses a fixed 32/255 contribution per PS2 frame by default.
 Native Motion Blur suppresses the extra history pass.
 
 Check plugins\loader.log for VCSPLUGIN_Init and plugins\SkyGfx.log for
-"SkyGfx 0.11.0 x64. Graphics patch ready". An unknown game build or
+"SkyGfx 0.11.1 x64. Graphics patch ready". An unknown game build or
 unexpected instructions will disable the patch. A game update can overwrite
 the loader. Check both audio DLLs again after updating the game.
 

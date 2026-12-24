@@ -32,6 +32,7 @@ void CheckExecutable(const wchar_t* file) {
     const size_t skin=fix ? 0x974781 : 0x974721;
     const size_t adjust=fix ? 0x600b5c : 0x600b2c;
     const size_t lamp=fix ? 0x81a287 : 0x81a227;
+    const size_t projection=0x7c2b20+shift;
     const size_t fade=0x699fbe + shift;
     const size_t atomic=fix ? 0x6a4abc : 0x6a4a6c;
     const size_t fading=fix ? 0x87dcc7 : 0x87dc67;
@@ -43,7 +44,7 @@ void CheckExecutable(const wchar_t* file) {
     const size_t delta=fix ? 0x60 : 0;
     const size_t drift=0x7c0c96+shift;
     for(auto site:{skin,drift,spin,clouds,corona,rain,0x813c82+delta,0x813c36+delta,0x86fdd4+delta,0x86fed8+delta,0x86ff9f+delta,
-                   0x84054f+delta,0x923a30+delta,0x923b78+delta,0x923cd3+delta,sunUpdate,adjust,lamp,fade,atomic,fading,water}) {
+                   0x84054f+delta,0x923a30+delta,0x923b78+delta,0x923cd3+delta,sunUpdate,adjust,lamp,projection,fade,atomic,fading,water}) {
         game[site]^=1;
         assert(!Install());
         game[site]^=1;
@@ -81,6 +82,8 @@ void CheckExecutable(const wchar_t* file) {
     assert(adjust+23+Read<int32_t>(adjust+19)==(fix ? 0x601157 : 0x601127));
     assert(fade+20+Read<int32_t>(fade+16)==0x69a232+shift);
     assert(Read<uintptr_t>(lamp+2)==uintptr_t(AddAnExtraDirectionalLight));
+    assert(!memcmp(game+projection,"\x48\x89\xe9\x89\xfa\x48\xb8",7));
+    assert(Read<uintptr_t>(projection+7)==uintptr_t(StoreStaticShadow));
     assert(!memcmp(game+corona,"\x48\x89\xea",3));
     assert(Read<uintptr_t>(corona+5)==uintptr_t(CClouds::ProjectCorona));
     assert(Read<uintptr_t>(rain+2)==uintptr_t(RainHooks::TransformRainStreaks));

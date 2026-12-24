@@ -1,8 +1,43 @@
 #pragma once
 
+void CheckInteriorShadows() {
+    static_assert(ShadowColour(255,0)==0 && ShadowColour(255,255)==255);
+    static_assert(ShadowColour(223,40)==219 && ShadowColour(217,40)==213 &&
+                  ShadowColour(185,40)==182);
+    static_assert(ShadowModulation(223,40)==108 && ShadowModulation(217,40)==106 &&
+                  ShadowModulation(185,40)==90 && ShadowModulation(255,255)==126);
+    CInterior scene;
+    auto groups=fopen("build/interior-test.ide","w+");
+    assert(groups);
+    fputs("swap\n-1, 10, base, 20, room, 3\n-1, 11, basea, 21, items, 3\n"
+          "1, 12, next, 20, room, 2\n1, 13, nexta, 22, items, 3\nend\n",groups);
+    rewind(groups);
+    scene.ReadGroups(groups);
+    fclose(groups);
+    remove("build/interior-test.ide");
+    alignas(8) BYTE room[128]{},prop[128]{},other[128]{};
+    room[0x60]=prop[0x60]=1;
+    Field<short>(room,0x6c)=20;
+    Field<short>(prop,0x6c)=21;
+    BYTE* list[]={prop,other,room};
+    auto check=[&](bool swap) {
+        int calls=0;
+        scene.Render(list,3,[&]{
+            ++calls;
+            assert(list[0]==(swap ? room : prop) && list[1]==other && list[2]==(swap ? prop : room));
+        });
+        assert(calls==1 && list[0]==prop && list[1]==other && list[2]==room);
+    };
+    check(true);
+    prop[0x38]=1; check(false);
+    prop[0x38]=0; prop[0x60]=2; check(false);
+    prop[0x60]=1; Field<short>(prop,0x6c)=22; check(false);
+}
+
 // Exercise the production policy with a minimal librw state cache. The actual
 // alpha comparison, blending, rejection and depth probe run on D3D9.
 void CheckTransparency() {
+    CheckInteriorShadows();
     using namespace Transparency;
     struct Cache {
         int values[25]{};
