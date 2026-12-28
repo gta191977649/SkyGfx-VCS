@@ -194,6 +194,48 @@ void CheckPedLighting() {
         assert(SUCCEEDED(dev->EndScene()));
         Check(Pixel(back,64,64,2),textured ? 123*255/128 : 123);
     }
+    // A short input normal must reach the centre of the left texel.
+    // Ignore the reflection alpha and fog the combined paint exactly once.
+    for(auto& v:quad) { v.nx=.5f; v.nz=.5f; }
+    Texture* map=nullptr;
+    assert(SUCCEEDED(dev->CreateTexture(2,2,1,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,&map,nullptr)));
+    assert(SUCCEEDED(map->LockRect(0,&pixel,nullptr,0)));
+    for(int row=0;row<2;++row) {
+        auto values=reinterpret_cast<DWORD*>(static_cast<BYTE*>(pixel.pBits)+row*pixel.Pitch);
+        values[0]=0x00ff0000;
+        values[1]=0x000000ff;
+    }
+    map->UnlockRect(0);
+    const float halfFog[]={0,0,.5f,0};
+    const float black[]={0,0,0,.5f};
+    const float params[]={1,0,0,0, .70710678f,0,0,.5f};
+    assert(SUCCEEDED(dev->SetVertexShaderConstantF(60,params,2)));
+    assert(SUCCEEDED(dev->SetVertexShaderConstantF(62,black,1)));
+    assert(SUCCEEDED(dev->SetVertexShaderConstantF(14,halfFog,1)));
+    assert(SUCCEEDED(dev->SetPixelShaderConstantF(0,black,1)));
+    dev->SetTexture(1,tex);
+    dev->SetSamplerState(1,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP);
+    dev->SetSamplerState(1,D3DSAMP_MINFILTER,D3DTEXF_POINT);
+    {
+        CReflectionSampler sampler;
+        assert(sampler.Bind(dev,map));
+        for(bool glass:{false,true}) {
+            assert(SUCCEEDED(dev->SetPixelShader(glass ? pipeline.rigidGlass : pipeline.rigidPaint)));
+            assert(SUCCEEDED(dev->BeginScene()));
+            assert(SUCCEEDED(dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,quad,sizeof(V))));
+            assert(SUCCEEDED(dev->EndScene()));
+            Check(Pixel(back,64,64,2),glass ? 32 : 64,1);
+            Check(Pixel(back,64,64,0),0,1);
+        }
+    }
+    DWORD value{};
+    assert(SUCCEEDED(dev->GetSamplerState(1,D3DSAMP_ADDRESSU,&value)) && value==D3DTADDRESS_CLAMP);
+    assert(SUCCEEDED(dev->GetSamplerState(1,D3DSAMP_MINFILTER,&value)) && value==D3DTEXF_POINT);
+    IDirect3DBaseTexture9* restored=nullptr;
+    assert(SUCCEEDED(dev->GetTexture(1,&restored)) && restored==tex);
+    Release(restored);
+    dev->SetTexture(1,nullptr);
+    Release(map);
     Release(skin);
     puts("");
     Release(ps);Release(decl);Release(tex);
@@ -326,6 +368,19 @@ void CheckVehicleAlpha() {
     Reset();
 }
 void CheckReflections() {
+    assert(pipeline.Open(dev));
+    Surface* scene=nullptr;
+    assert(SUCCEEDED(dev->CreateRenderTarget(1024,512,D3DFMT_A8R8G8B8,
+                                            D3DMULTISAMPLE_NONE,0,FALSE,&scene,nullptr)));
+    // Single-pixel alternating bars should become neutral grey.
+    assert(SUCCEEDED(dev->ColorFill(scene,nullptr,0xff000000)));
+    for(int x=0;x<1024;x+=2) {
+        RECT stripe{x,0,x+1,512};
+        assert(SUCCEEDED(dev->ColorFill(scene,&stripe,0xffffffff)));
+    }
+    assert(pipeline.buffer.CopyFrame(dev,scene));
+    Check(Pixel(pipeline.buffer.color.surface,64,64),128,1);
+    Release(scene);
     for(int size:{128,256,512,1024}) {
         assert(pipeline.Open(dev));
         auto& buffer=pipeline.buffer;
@@ -335,8 +390,7 @@ void CheckReflections() {
         buffer.EndUpdate(dev);
         assert(SUCCEEDED(dev->GetViewport(&vp)) && vp.Width==w && vp.Height==h);
         assert(Pixel(buffer.color.surface,size-1,size-1)==56);
-        // A split frame catches cropping, the wrong source, or clearing
-        // the copied image before the two overlay sprites are drawn.
+        // A split frame catches cropping or the wrong source.
         assert(SUCCEEDED(dev->ColorFill(back,nullptr,D3DCOLOR_XRGB(11,21,31))));
         RECT right={LONG(w/2),0,LONG(w),LONG(h)};
         assert(SUCCEEDED(dev->ColorFill(back,&right,D3DCOLOR_XRGB(41,51,61))));
@@ -353,6 +407,7 @@ void CheckReflections() {
         Release(current);
         Reset();
         assert(!buffer.color.tex && !buffer.depth);
+        assert(!buffer.downsample[0] && !buffer.downsample[1]);
     }
 }
 void CheckOutputSelection() {
@@ -364,25 +419,58 @@ void CheckOutputSelection() {
     option.count=3;
     option.change=[](int8_t,int8_t){};
     assert(!SelectedForOutput());
-    startupStyle=true;
+    yCbCrCorrection=true;
     assert(SelectedForOutput());
     yCbCrCorrection=false;
     assert(!SelectedForOutput());
     yCbCrCorrection=true;
     assert(visualStyle.Attach(option,true,ChangeVisualStyle));
-    startupStyle=false;
     visualStyle.Change(3);
     Field<BYTE>(game,BrightnessHooks::FadeAlpha)=0;
+    // The first dynamic mesh captures the background. The second must
+    // not feed its predecessor back into the same frame's reflection.
+    const bool wasEnabled=enabled;
+    enabled=true;
+    Field<Device*>(game,0x2561368)=dev;
+    Field<int>(game,0xcaf9f0)=1;
+    pipeline.BeginScene();
+    assert(pipeline.capturePending && !pipeline.valid);
+    assert(SUCCEEDED(dev->ColorFill(back,nullptr,0xff234567)));
+    assert(SUCCEEDED(dev->BeginScene()));
+    pipeline.CaptureEnvironment();
+    assert(pipeline.valid && !pipeline.capturePending);
+    assert(SUCCEEDED(dev->EndScene()));
+    assert(SUCCEEDED(dev->ColorFill(back,nullptr,0xff6789ab)));
+    pipeline.CaptureEnvironment();
+    assert(Pixel(pipeline.buffer.color.surface,64,64)==0x67);
+    pipeline.BeginScene();
+    assert(!pipeline.valid);
+    pipeline.CaptureEnvironment();
+    assert(Pixel(pipeline.buffer.color.surface,64,64)==0xab);
+    pipeline.BeginScene();
+    pipeline.RenderEnvTex();
+    assert(!pipeline.valid && !pipeline.capturePending);
+    enabled=false;
+    pipeline.BeginScene();
+    assert(!pipeline.capturePending);
+    Field<Device*>(game,0x2561368)=nullptr;
+    Field<int>(game,0xcaf9f0)=0;
+    enabled=wasEnabled;
+    Reset();
+    puts("Scene reflection capture order and frame invalidation OK");
     const auto previousBrightness=brightness;
     for(int level=CBrightness::Minimum;level<=CBrightness::Maximum;level+=CBrightness::Step) {
         brightness=CBrightness(level);
         Field<BYTE>(game,0x19b5f34)=1;
         assert(!BrightnessHooks::DrawFade());
+        assert(!SelectedForOutput());
+        Field<BYTE>(game,0x19b5f34)=0;
         assert(SUCCEEDED(dev->ColorFill(back,nullptr,0xff36aa21)));
         assert(SelectedForOutput());
-        assert(display.DrawFinalEffects(dev,CColourCorrection::Output::FullRange));
-        assert(Pixel(back,0,0,0)==0x21 && Pixel(back,0,0,1)==0xaa && Pixel(back,0,0,2)==0x36);
-        Field<BYTE>(game,0x19b5f34)=0;
+        assert(display.DrawFinalEffects(dev,CColourCorrection::Output::Corrected));
+        const double y=.299*54+.587*170+.114*33;
+        int c=0;
+        for(int ch:{33,170,54}) Check(Pixel(back,0,0,c++),int(round(16+219*y/255+1.23*(ch-y))),1);
         assert(BrightnessHooks::DrawFade()==(level<256));
     }
     brightness=previousBrightness;
@@ -393,7 +481,10 @@ void CheckOutputSelection() {
         for(bool on:{true,false}) for(bool world:{true,false}) {
             enabled=on;
             pipeline.world=world;
-            assert(SelectedForOutput()==(style==3));
+            Field<BYTE>(game,0x19b5f34)=1;
+            assert(!SelectedForOutput());
+            Field<BYTE>(game,0x19b5f34)=0;
+            assert(SelectedForOutput());
             yCbCrCorrection=false;
             assert(!SelectedForOutput());
             yCbCrCorrection=true;
@@ -402,6 +493,7 @@ void CheckOutputSelection() {
     pipeline.world=previousWorld;
     enabled=previousEnabled;
     visualStyle=CVisualStyle{};
+    yCbCrCorrection=0;
 }
 void CheckMultisampling(IDirect3D9* api) {
     for(auto mode:{D3DMULTISAMPLE_2_SAMPLES,D3DMULTISAMPLE_4_SAMPLES}) {
@@ -415,8 +507,8 @@ void CheckMultisampling(IDirect3D9* api) {
         assert(pipeline.Open(dev));
         assert(pipeline.buffer.CopyFrame(dev,back));
         assert(Pixel(pipeline.buffer.color.surface,32,64)==255);
-        assert(display.DrawFinalEffects(dev,CColourCorrection::Output::FullRange));
-        assert(display.DrawFinalEffects(dev,CColourCorrection::Output::StudioRange));
+        assert(display.DrawFinalEffects(dev,CColourCorrection::Output::Native));
+        assert(display.DrawFinalEffects(dev,CColourCorrection::Output::Corrected));
         Raster resolved;
         assert(resolved.Create(dev,w,h,D3DFMT_X8R8G8B8));
         assert(SUCCEEDED(dev->StretchRect(back,nullptr,resolved.surface,nullptr,D3DTEXF_NONE)));
@@ -428,7 +520,7 @@ void CheckMultisampling(IDirect3D9* api) {
 }
 void CheckDisplay() {
     using Output=CColourCorrection::Output;
-    assert(!display.DrawFinalEffects(nullptr,Output::StudioRange));
+    assert(!display.DrawFinalEffects(nullptr,Output::Corrected));
     for(auto colour:{0xff000000u,0xffffffffu,0xff36aa21u,0xffa09b87u,0xff808080u,0xffff0000u,0xff00ffffu}) {
         assert(SUCCEEDED(dev->ColorFill(back,nullptr,colour)));
         assert(display.DrawFinalEffects(dev,Output::Native));
@@ -436,17 +528,17 @@ void CheckDisplay() {
         const int r=(colour>>16)&255,g=(colour>>8)&255,b=colour&255;
         const double y=.299*r+.587*g+.114*b;
         const double cb=(b-y)/1.772, cr=(r-y)/1.402;
-        assert(display.DrawFinalEffects(dev,Output::FullRange));
+        assert(display.DrawFinalEffects(dev,Output::Native));
         Check(Pixel(back,0,0,0),b);
         Check(Pixel(back,0,0,1),g);
         Check(Pixel(back,0,0,2),r);
         assert(SUCCEEDED(dev->SetRenderState(D3DRS_COLORWRITEENABLE,15)));
-        assert(display.DrawFinalEffects(dev,Output::StudioRange));
+        assert(display.DrawFinalEffects(dev,Output::Corrected));
         DWORD mask=0;
         assert(SUCCEEDED(dev->GetRenderState(D3DRS_COLORWRITEENABLE,&mask)) && mask==15);
         int c=0;
         for(double delta:{1.772*cb,-.344136*cb-.714136*cr,1.402*cr})
-            Check(Pixel(back,0,0,c++),int(round(16+(219*y+224*delta)/255)),1);
+            Check(Pixel(back,0,0,c++),int(fmin(255.,fmax(0.,round(16+219*y/255+1.23*delta)))),1);
     }
     Reset();
     CRadar::Vertex tiles[4]{};

@@ -39,7 +39,7 @@ void CheckText(const char* root,int language,const char* file) {
 }
 void CheckConfig() {
     const std::string defaults(reinterpret_cast<const char*>(defaultConfig),sizeof defaultConfig);
-    assert(defaults.find("\nYCbCrCorrectio=1")!=std::string::npos);
+    assert(defaults.find("\nYCbCrCorrection=0")!=std::string::npos);
     assert(defaults.find("\nStudioRange=")==std::string::npos);
     char dir[MAX_PATH]{};
     assert(GetTempPathA(MAX_PATH,dir));
@@ -57,16 +57,21 @@ void CheckConfig() {
     checkTree(nullptr,true);
     checkTree("1",true);
     puts("Tree dual pass default and overrides OK");
-    assert(ReadYCbCrCorrection());
-    set("StudioRange","0");
+    assert(!ReadYCbCrCorrection());
+    set("StudioRange","1");
+    set("YCbCrCorrectio","1");
     assert(!ReadYCbCrCorrection());
     set("YCbCrCorrection","1");
     assert(ReadYCbCrCorrection());
     set("YCbCrCorrectio","0");
-    assert(!ReadYCbCrCorrection());
+    assert(ReadYCbCrCorrection());
     set("YCbCrCorrection","0");
     set("YCbCrCorrectio","1");
-    assert(ReadYCbCrCorrection());
+    assert(!ReadYCbCrCorrection());
+    for(int state:{1,0}) {
+        ChangeColourCorrection(1-state,state);
+        assert(bool(yCbCrCorrection)==bool(state) && ReadYCbCrCorrection()==bool(state));
+    }
     assert(DeleteFileA(files.cfg_path));
     puts("YCbCr default, overrides and legacy settings OK");
 }
@@ -216,17 +221,23 @@ int main(int argc,char** argv) {
     assert(std::abs(sun.x/length-.6177f)<.002f && std::abs(sun.z/length-.4482f)<.002f);
     assert(TimeCycle::SunDirection(5,0,0).z>0 && TimeCycle::SunDirection(19,0,0).z>0);
     assert(TimeCycle::SunDirection(4,0,0).z<0 && TimeCycle::SunDirection(20,0,0).z<0);
-    assert(VehicleLighting::ReflectionPhase(0,0)==64);
-    assert(VehicleLighting::ReflectionPhase(1,0)==32);
-    assert(VehicleLighting::ReflectionPhase(-1,0)==96);
+    float right[3]{};
+    VehicleLighting::GetCameraRight(0,0,right);
+    assert(right[0]==1 && right[1]==0 && right[2]==0);
+    VehicleLighting::GetCameraRight(3,4,right);
+    assert(right[0]==.8f && right[1]==-.6f && right[2]==0);
+    assert(VehicleLighting::ReflectionAlpha(NAN)==0);
+    assert(VehicleLighting::ReflectionAlpha(-1.f)==0);
+    assert(VehicleLighting::ReflectionAlpha(1.f)==63.f/128);
     assert(VehicleLighting::ReflectionAlpha(.3f)==19.f/128);
     assert(VehicleLighting::ReflectionAlpha(3.f)==127.f/128);
-    puts("Sun path, reflection phase and GS FIX checks OK");
+    puts("Sun path, camera basis and GS FIX checks OK");
     CheckConfig();
     const char* languages[]={"american","french","german","italian","spanish",nullptr,
         "russian","ukrainian","czech",nullptr,nullptr,"chinese","persian","portuguese"};
     for(int i=0;i<14;i++) if(languages[i]) CheckText(argv[1],i,languages[i]);
     for(int id:{-1,5,9,10,14,999}) {
+        assert(!wcscmp(MenuText(id,"SGX_YCC",nullptr),L"PS2 COLOR CORRECTION"));
         assert(!wcscmp(MenuText(id,"FED_TRA",nullptr),L"TRAILS"));
         assert(!wcscmp(MenuText(id,"FEM_SCF",L""),L"WINDOWED MODE"));
     }

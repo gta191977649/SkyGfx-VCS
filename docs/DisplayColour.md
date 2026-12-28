@@ -1,22 +1,27 @@
-# SKYGFX-PS2 display and radar
+# PS2 Color Correction and radar
 
 ## Output selection
 
-The visual style owns the fourth menu option. The host sees renderer 1 for both PS2 options. The plugin reads SkyGfxPS2 at startup and then follows the menu selection. The output stage is independent of Enabled, Trails and WorldPipeline.
-
-`YCbCrCorrectio=1` is the default. It runs the full-range display transform after the HUD, including on menus and loading screens, with Trails on or off. Set it to 0 to bypass that pass. If the key is missing the plugin checks `YCbCrCorrection` and then the legacy `StudioRange` boolean. An enabled setting now uses the PCSX2 range.
+**Options → Graphics Setup → PS2 Color Correction** is directly below Trails. It defaults to **OFF**. It works with every visual style, with Trails on or off, and with either world pipeline. Switching styles keeps the chosen setting. The menu saves `YCbCrCorrection=0` or `1` under `[SkyGfx]` in `plugins/SkyGfx.cfg`. The old `YCbCrCorrectio` and `StudioRange` flags described different transforms and do not opt users into this effect.
 
 ## Signal path
 
-The [sector and timecycle stages](BuildingLighting.md) process the world. The anniversary brightness resolve uses neutral RGB coefficients when the replacement world pipeline is active. History precedes the HUD. The final pass reads the composed back buffer at Present (original RVA 0x9656A1, fast_fix2 RVA 0x965701). The standard WindowTools capture point precedes it.
+The [sector and timecycle stages](BuildingLighting.md) process the world. Brightness and radiosity operate before the display pass. The final pass reads the composed back buffer at Present (original RVA 0x9656A1, fast_fix2 RVA 0x965701), including gameplay and HUD. While the frontend is active, Present skips correction on all menu pages without changing the saved option. The standard WindowTools capture point precedes it.
 
-CColourCorrection resolves the back buffer outside BeginScene, issues one point-sampled draw with sRGB conversion disabled, writes RGB only and restores device state. On resource failure the frame passes through. A style switch or device reset releases the scratch surface. Display output never enters history.
+With correction off, Present skips the display draw. When enabled, CColourCorrection resolves the back buffer outside BeginScene, issues one point-sampled draw with sRGB conversion disabled, writes RGB only and restores device state. On resource failure the frame passes through. Disabling correction or resetting the device releases the scratch surface. Display output never enters Trails history.
 
-## Why full range
+## SkyGfx transform
 
-The earlier preview put digital video levels onto a full-range display without expanding them. It lifted black to 16 and reduced white to 235. Both PCSX2 configurations rendered values outside that interval. At 21:00, a dark sky sample measured RGB (2,2,9) in the daily PCSX2 window and the internal capture. The previous anniversary pass produced (17,16,25). The revised build produced (1,0,10).
+GradeDisplay follows aap’s ScreenFX::AVColourCorrection in screenfx.cpp. It converts normalized RGB to luma and signed chroma, applies the reference gains, converts back and clamps RGB only at the end.
 
-GradeDisplay uses the RGB to YCbCr and inverse matrices from SkyGfx's CPostEffects::DrawFinalEffects. Neutral gain and zero offset preserve full-range RGB to within rounding. An identity round trip does not add grey or change saturation. The optional 1.23 chroma boost in the reference mod is disabled by default there. Applying it to the PCSX2 target has no measured basis. The old limited-range calculation remains available to the regression harness.
+```text
+Y  = (0.299 R + 0.587 G + 0.114 B) * 219/255 + 16/255
+Cb = (-0.168736 R - 0.331264 G + 0.5 B) * 1.23
+Cr = (0.5 R - 0.418688 G - 0.081312 B) * 1.23
+RGB = clamp((Y + 1.402 Cr, Y - 0.344136 Cb - 0.714136 Cr, Y + 1.772 Cb), 0, 1)
+```
+
+Neutral black and white map to 16 and 235. Saturated RGB channels can still reach 0 or 255. Chroma gets no additional video-range scaling. This optional look can soften white highlights and intensify sunset colours without changing the bloom kernel. PCSX2 can display full-range values, so leave correction off for a direct comparison.
 
 ## Radar and other UI
 

@@ -24,7 +24,7 @@ struct Output {
     float4 position : POSITION;
     float3 uv : TEXCOORD0;
     float4 diffuse : COLOR0;
-    float2 env : TEXCOORD1;
+    float3 env : TEXCOORD1; // UV and per-material reflection weight
     float2 textureMode : TEXCOORD2; // texture present, calibrated world draw
 };
 Output Transform(float4 pos,float2 uv) {
@@ -59,7 +59,7 @@ Output VehicleVS(float4 pos:POSITION,float3 normal:NORMAL,float2 uv:TEXCOORD0,fl
     }
     o.diffuse=float4(saturate(c),flags.w>0 ? pre.a : 1);
     // Transform world normals directly into the level camera basis.
-    o.env=0.5-0.5*float2(dot(n,right.xyz),n.z);
+    o.env=float3(0.5-0.5*float2(dot(n,right.xyz),n.z),right.w);
     return o;
 }
 // CarPipe::DiffusePass. The host supplies object ambient in 255ths.
@@ -71,14 +71,14 @@ float4 texV : register(c63);
 // vertex fetch. The first light is coloured just like the local lights.
 Output RigidVS(float4 pos:POSITION,float3 normal:NORMAL,float2 uv:TEXCOORD0) {
     Output o=Transform(pos,uv);
-    float3 n=mul(normal,normals);
+    float3 n=normalize(mul(normal,normals));
     float3 direct=0;
     [loop] for(int j=0;j<lightCount.x;j++) {
         int k=j+(int)firstLight;
         if(j<4 && k<8) direct+=max(0.0,dot(n,-lights[k].direction.xyz))*floor(saturate(lights[k].color.rgb)*255.0);
     }
     o.diffuse=float4(LightObject(direct,ambientLight,matCol.rgb),matCol.a);
-    o.env=0.5-0.5*float2(dot(n,right.xyz),n.z);
+    o.env=float3(0.5-0.5*float2(dot(n,right.xyz),n.z),right.w);
     return o;
 }
 Output DiffuseVS(float4 pos:POSITION,float3 normal:NORMAL,float2 uv:TEXCOORD0) {
@@ -93,7 +93,7 @@ Output DiffuseVS(float4 pos:POSITION,float3 normal:NORMAL,float2 uv:TEXCOORD0) {
         }
     }
     o.diffuse=float4(saturate(c),1)*matCol;
-    o.env=0.5-0.5*float2(dot(n,right.xyz),n.z);
+    o.env=float3(0.5-0.5*float2(dot(n,right.xyz),n.z),right.w);
     return o;
 }
 Output BuildingVS(float4 pos:POSITION,float2 uv:TEXCOORD0,float4 pre:COLOR0) {
@@ -110,6 +110,32 @@ sampler2D baseTexture : register(s0);
 sampler2D envTexture : register(s1);
 float3 fogColor : register(c0);
 float4 factor : register(c4);
+float4 ApplyFog(Output i,float4 c) {
+    return float4(lerp(fogColor,c.rgb,i.uv.z),c.a);
+}
+// A whole flat panel may sample a single point. Widen that footprint
+// to a small neighbourhood on the 128-square map. Keep curved surfaces
+// sharp where the UV already changes by at least a texel per pixel.
+float3 SampleEnvironment(float2 uv,float2 span) {
+    float3 value=tex2Dlod(envTexture,float4(uv,0,0)).rgb;
+    float footprint=max(span.x,span.y);
+    [branch] if(footprint<1.0) {
+        float stepUV=(1.5/128.0)*(1.0-footprint);
+        [unroll] for(int y=-1;y<=1;y++)
+            [unroll] for(int x=-1;x<=1;x++)
+                if(x || y) value+=tex2Dlod(envTexture,float4(uv+float2(x,y)*stepUV,0,0)).rgb;
+        value/=9.0;
+    }
+    return value;
+}
+// Mix the scene into the paint before fog. Glass coverage and the
+// depth split depend only on the base material, never on the scene alpha.
+float4 FinishVehicle(Output i,float4 c) {
+    float2 span=fwidth(i.env.xy)*128.0;
+    [branch] if(i.env.z>0)
+        c.rgb=lerp(c.rgb,SampleEnvironment(i.env.xy,span),i.env.z);
+    return ApplyFog(i,c);
+}
 // The texture enable bit belongs to the draw. A white fallback sampler
 // would almost double the untextured vertex colour under GS MODULATE.
 float4 ModulateSurface(Output i) {
@@ -119,28 +145,27 @@ float4 ModulateSurface(Output i) {
         c.rgb=ModulateRGB(c.rgb,texel.rgb);
         c.a*=texel.a; // Host alpha already spans the full UNORM range.
     }
-    return float4(lerp(fogColor,c.rgb,i.uv.z),c.a);
+    return c;
 }
 float4 WorldPS(Output i):COLOR {
-    if(i.textureMode.y>0) return ModulateSurface(i);
+    if(i.textureMode.y>0) return ApplyFog(i,ModulateSurface(i));
     float4 c=i.diffuse;
     if(i.textureMode.x>0) c=saturate(c*tex2D(baseTexture,i.uv.xy)*float4(2,2,2,1));
-    return float4(lerp(fogColor,c.rgb,i.uv.z),c.a);
+    return ApplyFog(i,c);
 }
 float4 BuildingPS(Output i):COLOR {
-    if(i.textureMode.y>0) return ModulateSurface(i);
+    if(i.textureMode.y>0) return ApplyFog(i,ModulateSurface(i));
     float4 texel=1;
     if(i.textureMode.x>0) texel=tex2D(baseTexture,i.uv.xy);
     float4 c=saturate(i.diffuse*texel*(255.0/128.0));
-    return float4(lerp(fogColor,c.rgb,i.uv.z),c.a);
+    return ApplyFog(i,c);
 }
 float4 VehiclePS(Output i):COLOR {
     float4 texel=tex2D(baseTexture,i.uv.xy);
-    float4 c=i.diffuse*texel*factor;
-    return float4(lerp(fogColor,c.rgb,i.uv.z),c.a);
+    return FinishVehicle(i,i.diffuse*texel*factor);
 }
 float4 RigidPS(Output i):COLOR {
-    return ModulateSurface(i);
+    return FinishVehicle(i,ModulateSurface(i));
 }
 float4 RigidPremultipliedPS(Output i):COLOR {
     float4 c=RigidPS(i);
@@ -152,7 +177,7 @@ float4 VehiclePremultipliedPS(Output i):COLOR {
     return float4(c.rgb*c.a,c.a);
 }
 float4 ReflectionPS(Output i):COLOR {
-    float4 c=tex2D(envTexture,i.env);
+    float4 c=tex2D(envTexture,i.env.xy);
     // A GS FIX blend takes its weight from the material alone.
     return float4(c.rgb,lerp(1.0,c.a,factor.r)*factor.a);
 }

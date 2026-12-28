@@ -49,18 +49,21 @@ int Option(const char* name,int fallback,int max=1) {
     return vcs_cfg_get_int(files.cfg_path,"SkyGfx",name,fallback,0,max);
 }
 bool ReadYCbCrCorrection() {
-    // Prefer the shipped key. Keep the full spelling and old configs readable.
-    const int legacy=Option("StudioRange",1);
-    return Option("YCbCrCorrectio",Option("YCbCrCorrection",legacy))!=0;
+    // The old YCbCrCorrectio and StudioRange flags selected a different transform.
+    return Option("YCbCrCorrection",0)!=0;
 }
 CVisualStyle visualStyle;
 CBrightness brightness;
 CLightEffects lightEffects;
 CPedPipeline pedestrians;
 CColourCorrection display;
-bool startupStyle=false,yCbCrCorrection=true;
+int8_t yCbCrCorrection=0;
+bool IsMenuActive() {
+    // The last frontend page number persists after the menu closes.
+    return Read<BYTE>(0x19b5f34)!=0;
+}
 bool SelectedForOutput() {
-    return yCbCrCorrection && (startupStyle || visualStyle.Selected());
+    return yCbCrCorrection!=0 && !IsMenuActive();
 }
 int DrawRadarSection(int count) {
     auto vertices=reinterpret_cast<CRadar::Vertex*(*)()>(game+0x3ae33d)();
@@ -71,13 +74,12 @@ int DrawRadarSection(int count) {
 // Hook the actual device call, leaving the earlier WindowTools capture point alone.
 HRESULT Present(Device*,const RECT* src,const RECT* dst,HWND window,const RGNDATA* dirty) {
     auto device=Read<Device*>(0x2561368);
-    // Brightness belongs to the scene. Keep the frontend independent of
-    // the slider, including when changing it on the Display page.
+    // Keep menu colours native even while editing the saved display option.
     if(SelectedForOutput()) {
         static ULONGLONG retry=0;
         if(GetTickCount64()>=retry) {
             using Output=CColourCorrection::Output;
-            if(!display.DrawFinalEffects(device,Output::FullRange)) {
+            if(!display.DrawFinalEffects(device,Output::Corrected)) {
                 display.Close();
                 retry=GetTickCount64()+5000;
                 Log("Display pass unavailable. Passing through native output.");
@@ -145,6 +147,7 @@ constexpr MenuLabels labels[]={
 };
 const wchar_t* MenuText(int language,const char* key,const wchar_t* original) {
     if(!strcmp(key,"SGX_PS2")) return L"SKYGFX-PS2";
+    if(!strcmp(key,"SGX_YCC")) return L"PS2 COLOR CORRECTION";
     const auto& names=unsigned(language)<sizeof labels/sizeof *labels ? labels[language] : english;
     if(!strcmp(key,"FEM_SCF")) return names.window;
     if(!strcmp(key,"FED_TRA")) return names.trails;
@@ -160,6 +163,7 @@ const wchar_t* MenuText(int language,const char* key,const wchar_t* original) {
 // Use the same lookup for rendering and calculating the selection width.
 const wchar_t* GetMenuText(void*,const char* key) {
     if(!strcmp(key,"SGX_PS2")) return L"SKYGFX-PS2";
+    if(!strcmp(key,"SGX_YCC")) return L"PS2 COLOR CORRECTION";
     using Get=const wchar_t*(*)(void*,const char*);
     auto get=reinterpret_cast<Get>(game+0x3a95b8);
     const auto* original=get(game+0x254b2e0,key);
@@ -194,6 +198,13 @@ void SetTrails(bool on,bool save) {
 void ChangeTrails(int8_t,int8_t newValue) {
     SetTrails(newValue!=0,true);
 }
+void ChangeColourCorrection(int8_t,int8_t next) {
+    yCbCrCorrection=next!=0;
+    if(!yCbCrCorrection) display.Close();
+    if(!WritePrivateProfileStringA("SkyGfx","YCbCrCorrection",yCbCrCorrection?"1":"0",files.cfg_path))
+        Log("Could not save YCbCrCorrection (%lu)",GetLastError());
+    Log("PS2 Color Correction %s",yCbCrCorrection?"ON":"OFF");
+}
 void ChangeVisualStyle(int8_t,int8_t next) {
     visualStyle.Change(next);
     pedestrians.Close();
@@ -209,13 +220,13 @@ void RegisterGraphicsOptions() {
     auto& motion=entries[8];
     int count=0;
     while(count<18 && entries[count].action) {
-        if(!memcmp(entries[count].label,"FED_TRA",8)) return;
+        if(!memcmp(entries[count].label,"FED_TRA",8) || !memcmp(entries[count].label,"SGX_YCC",8)) return;
         ++count;
     }
     if(memcmp(game+0xcaa690,"FET_GFX",8) ||
        memcmp(entries[7].label,"FED_VIS",8) || entries[7].action!=-2 ||
        memcmp(motion.label,"FED_MBL",8) || motion.action!=-2 ||
-       count<11 || count>=17 || memcmp(entries[count-2].label,"FET_DEF",8) ||
+       count<11 || count>=16 || memcmp(entries[count-2].label,"FET_DEF",8) ||
        memcmp(entries[count-1].label,"FEDS_TB",8) || !motion.option || motion.option->count!=2 ||
        !entries[7].option) {
         Log("Unexpected GRAPHICS SETUP layout. Menu left unchanged.");
@@ -237,9 +248,12 @@ void RegisterGraphicsOptions() {
     FrontendOptionSetCursor(0x29,9,false);
     FrontendOptionAddSelect("FED_TRA",0,0,1,motion.option->texts,2,&toggleValue,false,
                             ChangeTrails,nullptr,nullptr,false);
+    FrontendOptionSetCursor(0x29,10,false);
+    FrontendOptionAddSelect("SGX_YCC",0,0,1,motion.option->texts,2,&yCbCrCorrection,false,
+                            ChangeColourCorrection,nullptr,nullptr,false);
     FrontendOptionSetCursor(screen,int8_t(cursor),overwrite);
     selectTrails=entries[9].option;
-    Log("GRAPHICS SETUP: registered FED_TRA after FED_MBL");
+    Log("GRAPHICS SETUP: Trails and PS2 Color Correction registered, correction=%d",yCbCrCorrection);
 }
 void LoadSettings() {
     using Load = void (*)(void*);
@@ -256,7 +270,6 @@ void LoadSettings() {
         Log("Windowed startup requested %dx%d",width,height);
     }
     RegisterGraphicsOptions();
-    startupStyle=false;
 }
 
 #include "Pipelines.h"
@@ -338,6 +351,7 @@ float GetSunSize(float size) {
 }
 
 void RenderPed(BYTE* frame) {
+    pipeline.CaptureEnvironment();
     auto header=Field<BYTE*>(frame,0x188),mesh=Field<BYTE*>(frame,0x48);
     auto atomic=Field<BYTE*>(frame,0x180);
     auto pipe=Read<void*>(0x1b5f828);
@@ -566,7 +580,6 @@ extern "C" __declspec(dllexport) void VCSPLUGIN_Init(const VCSPLUGIN_Context* ct
         return;
     }
     initialized=true;
-    startupStyle=Option("SkyGfxPS2",0)!=0;
     brightness=CBrightness(Option("Brightness",CBrightness::Default,CBrightness::Maximum));
     lightEffects.Load();
     particleSystems.Initialise();
@@ -606,5 +619,5 @@ extern "C" __declspec(dllexport) void VCSPLUGIN_Init(const VCSPLUGIN_Context* ct
     intensity=Option("Intensity",100,200)*.01f;
     sunScale=Option("SunScale",100,200)*.01f;
     history=Option("History",32,128)/255.f;
-    Log("SkyGfx 0.11.1 x64. Graphics patch %s", Install()?"ready":"disabled");
+    Log("SkyGfx 0.12.0 x64. Graphics patch %s", Install()?"ready":"disabled");
 }

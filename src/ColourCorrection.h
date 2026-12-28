@@ -4,7 +4,7 @@
 // Final display pass, independent of the scene snapshot and trails history.
 class CColourCorrection {
 public:
-    enum class Output { Native, FullRange, StudioRange };
+    enum class Output { Native, Corrected };
     bool DrawFinalEffects(Device*,Output);
     void Close();
 private:

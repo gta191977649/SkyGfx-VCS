@@ -2,6 +2,32 @@
 #include "Game.h"
 #include "RenderTypes.h"
 
+// Scope sampler 1 to a single MatFX draw. The host caches its state.
+struct CReflectionSampler {
+    static constexpr D3DSAMPLERSTATETYPE states[]={D3DSAMP_ADDRESSU,D3DSAMP_ADDRESSV,
+                                                 D3DSAMP_MINFILTER,D3DSAMP_MAGFILTER};
+    DWORD saved[4]{};
+    IDirect3DBaseTexture9* previous=nullptr;
+    Device* device=nullptr;
+    bool Bind(Device* d,Texture* texture) {
+        if(!texture) return false;
+        for(int i=0;i<4;i++) if(FAILED(d->GetSamplerState(1,states[i],saved+i))) return false;
+        if(FAILED(d->GetTexture(1,&previous))) return false;
+        device=d;
+        if(FAILED(d->SetTexture(1,texture))) return false;
+        for(int i=0;i<4;i++)
+            if(FAILED(d->SetSamplerState(1,states[i],i<2 ? DWORD(D3DTADDRESS_WRAP) : DWORD(D3DTEXF_LINEAR))))
+                return false;
+        return true;
+    }
+    ~CReflectionSampler() {
+        if(!device) return;
+        device->SetTexture(1,previous);
+        Release(previous);
+        for(int i=0;i<4;i++) device->SetSamplerState(1,states[i],saved[i]);
+    }
+};
+
 // librw owns the reflection camera. Redirect its draw calls only between
 // BeginUpdate and EndUpdate, leaving the raster and state cache untouched.
 struct CReflectionBuffer {
@@ -9,6 +35,7 @@ struct CReflectionBuffer {
     static constexpr int Resolution=1<<7;
     Raster color;
     Surface* resolve=nullptr;
+    Surface* downsample[2]{};
     int width=0;
     Surface *depth=nullptr,*oldColor=nullptr,*oldDepth=nullptr;
     D3DVIEWPORT9 viewport{};
@@ -17,6 +44,7 @@ struct CReflectionBuffer {
         color.Close();
         Release(depth);
         Release(resolve);
+        for(auto& surface:downsample) Release(surface);
         width=0;
         failed=false;
     }
@@ -48,7 +76,19 @@ struct CReflectionBuffer {
             if(FAILED(d->StretchRect(source,nullptr,resolve,nullptr,D3DTEXF_NONE))) return false;
             source=resolve;
         }
-        return SUCCEEDED(d->StretchRect(source,nullptr,color.surface,nullptr,D3DTEXF_NONE));
+        // A flat panel can project to one texel. Reduce the scene in
+        // filtered steps so a single wire or leaf cannot light the panel.
+        for(unsigned i=0;i<2;i++) {
+            const UINT size=Resolution<<(2-i);
+            if(src.Width<size || src.Height<size) continue;
+            auto& target=downsample[i];
+            if(!target && FAILED(d->CreateRenderTarget(size,size,D3DFMT_A8R8G8B8,
+                                    D3DMULTISAMPLE_NONE,0,FALSE,&target,nullptr))) break;
+            if(FAILED(d->StretchRect(source,nullptr,target,nullptr,D3DTEXF_LINEAR))) break;
+            source=target;
+        }
+        return SUCCEEDED(d->StretchRect(source,nullptr,color.surface,nullptr,D3DTEXF_LINEAR)) ||
+               SUCCEEDED(d->StretchRect(source,nullptr,color.surface,nullptr,D3DTEXF_NONE));
     }
     void EndUpdate(Device* d) {
         d->SetDepthStencilSurface(nullptr);

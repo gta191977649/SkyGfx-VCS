@@ -75,7 +75,7 @@ struct CRenderer {
     CReflectionBuffer buffer;
     bool useReferenceMaterials=true;
     int mapSize=256;
-    bool redirected=false;
+    bool redirected=false,capturePending=false;
     bool world=true,vehicle=true,environment=true,reflecting=false,valid=false;
     float envMult=.4f;
     Device* device=nullptr;
@@ -89,7 +89,7 @@ struct CRenderer {
     bool failed=false;
     void Close() {
         buffer.Close();
-        redirected=false;
+        redirected=capturePending=false;
         Release(diffuse); Release(prelit); Release(modulate);
         Release(building); Release(car); Release(base); Release(paint); Release(reflection);
         Release(premultiplied);
@@ -145,8 +145,6 @@ struct CRenderer {
         if(!chrome && (!(coeff>0) || !std::isfinite(coeff))) return;
         float alpha=reference ? (chrome ? 1.f : coeff*.5f)
                               : int(std::min(255.f,coeff*envMult*128))/255.f;
-        const bool fixed=reference && visualStyle.Selected() && !chrome;
-        if(fixed) alpha=VehicleLighting::ReflectionAlpha(coeff);
         if(Transparency::Active()) alpha*=Field<BYTE*>(mesh,8)[11]/255.f;
         if(!alpha) return;
         auto d=device;
@@ -165,7 +163,7 @@ struct CRenderer {
         d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA);
         d->SetRenderState(D3DRS_ALPHATESTENABLE,FALSE);
         if(reference) d->SetRenderState(D3DRS_FOGENABLE,FALSE);
-        float factor[4]={fixed ? 0.f : 1.f,1,1,alpha};
+        float factor[4]={1,1,1,alpha};
         d->SetPixelShaderConstantF(4,factor,1);
         d->SetPixelShader(reflection);
         // This pass must not run the base material's alpha split again.
@@ -259,6 +257,21 @@ struct CRenderer {
         float x=matrix[8],y=matrix[9],length=std::sqrt(x*x+y*y);
         params[4]=length>1.e-6f ? -y/length : 1.f;
         params[5]=length>1.e-6f ? x/length : 0.f;
+        const bool sceneReflection=reference && visualStyle.Selected();
+        const bool reflect=valid && environment && !reflecting && (flags&0x20);
+        CReflectionSampler sampler;
+        if(sceneReflection) {
+            VehicleLighting::GetCameraRight(x,y,params+4);
+            if(reflect && Call<int>(0x3a3677,mat)==2 &&
+               !(Call<unsigned>(0x3a6d9a,atomic)&0x6000)) {
+                const float weight=Read<BYTE>(0x2558439) ? 1.f :
+                    VehicleLighting::ReflectionAlpha(GetEnvMapCoefficient(mat));
+                if(weight>0 && sampler.Bind(d,buffer.color.tex)) {
+                    params[7]=weight;
+                    ++reflections;
+                }
+            }
+        }
         float factor[4]={1,1,1,1};
         if(reference) {
             for(int i=0;i<4;i++) params[8+i]=mat[8+i]/255.f;
@@ -273,7 +286,7 @@ struct CRenderer {
         d->SetPixelShader(lit ? (pixel==premultiplied ? rigidGlass : rigidPaint) : pixel);
         Transparency::RenderStates rw;
         Transparency::DrawFadingMesh(rw,calibrated && pixel!=premultiplied,mat[11],[&]{ draw(header,mesh); });
-        if(valid && environment && !reflecting && (flags&0x20)) {
+        if(reflect && !sceneReflection) {
             if(reference) EnvMapPass(atomic,header,mesh);
             else DrawReflection(header,mesh,GetEnvMapCoefficient(mat),false);
         }
@@ -283,10 +296,34 @@ struct CRenderer {
         d->SetPixelShaderConstantF(4,color,1);
         Release(vs); Release(ps);
     }
+    // SLUS_215.90 0x21efb8 builds the map before the later entity list.
+    // In the host, drivers can precede the vehicle. Stop at the first of
+    // either kind so neither one can feed back into a flat body panel.
+    void BeginScene() {
+        capturePending=vehicle && environment && useReferenceMaterials &&
+                       visualStyle.Selected() && FullPipeline() && !reflecting &&
+                       Open(Read<Device*>(0x2561368));
+        if(capturePending) valid=false;
+    }
+    void CaptureEnvironment() {
+        if(!capturePending) return;
+        // Consume even a failed attempt. Retrying after another draw would
+        // give different vehicles different views of the same frame.
+        capturePending=false;
+        Surface* source=nullptr;
+        if(FAILED(device->GetRenderTarget(0,&source))) return;
+        valid=buffer.CopyFrame(device,source);
+        Release(source);
+        if(valid) ReportEnvironment(CReflectionBuffer::Resolution,true);
+    }
     void RenderEnvTex();
+    void ReportEnvironment(int size,bool fromFrame);
 } pipeline;
 void RenderBuilding(BYTE* frame) { pipeline.Render(frame,false); }
-void RenderVehicle(BYTE* frame) { pipeline.Render(frame,true); }
+void RenderVehicle(BYTE* frame) {
+    pipeline.CaptureEnvironment();
+    pipeline.Render(frame,true);
+}
 
 void RenderReflectionScene(int size,bool reference) {
     // Clouds project through RsGlobal, unlike 3D geometry. Keep the main
@@ -324,24 +361,17 @@ void RenderReflectionScene(int size,bool reference) {
     for(auto link=Field<BYTE*>(head,0x30);link && link!=head;link=Field<BYTE*>(link,16))
         render(Field<BYTE*>(link,0));
 }
-void DrawEnvMapCoronas(float x,float y,int size,bool calibrated) {
+void DrawEnvMapCoronas(float x,float y,int size) {
     auto tex=Read<BYTE*>(0x1da6b10);
     if(!tex || !Field<void*>(tex,0)) return;
     float turn=std::atan2(x,-y)/6.28318530718f;
     if(turn<0) turn+=1;
     float scale=size/128.f, left=(turn-1)*127*scale;
-    const int phase=calibrated ? VehicleLighting::ReflectionPhase(Read<float>(0x19a5f90),
-                                                               Read<float>(0x19a5f94)) : 0;
     Screen::Vertex v[16];
     WORD indices[24];
     for(int i=0;i<4;i++) {
         float side=(i%2?89:38)*scale;
         float top=i%2 ? 0.f : 12.f;
-        if(calibrated) {
-            // 0x35ca90..0x35cc50 wraps each of two sprites on a 128-wide map.
-            left=(phase+(i%2 ? 25 : 115)-(i>=2 ? 128 : 0))*scale;
-            top*=scale;
-        }
         Screen::MakeQuad(v+i*4,side,side,0,0,0xffffffff,left,top);
         for(int j=0;j<4;j++) v[i*4+j].rhw=10;
         constexpr WORD order[]={0,1,3,0,3,2};
@@ -355,14 +385,18 @@ void DrawEnvMapCoronas(float x,float y,int size,bool calibrated) {
 }
 void CRenderer::RenderEnvTex() {
     if(reflecting) return;
+    capturePending=false;
+    if(vehicle && useReferenceMaterials && visualStyle.Selected() && FullPipeline()) return;
     valid=false;
     if(!FullPipeline() || !vehicle || !Open(Read<Device*>(0x2561368))) {
         Call(0x3a70c4);
         return;
     }
     if(!environment) return;
-    auto cam=Read<BYTE*>(0x1b124c8),env=Read<BYTE*>(0x1b5f7f0);
-    if(!cam || !env || !Read<void*>(0x1b5f7f8)) return;
+    auto cam=Read<BYTE*>(0x1b124c8);
+    if(!cam) return;
+    auto env=Read<BYTE*>(0x1b5f7f0);
+    if(!env || !Read<void*>(0x1b5f7f8)) return;
     auto raster=Field<BYTE*>(env,0x190);
     if(!raster) return;
     int size=Field<int>(raster,0x14);
@@ -374,14 +408,8 @@ void CRenderer::RenderEnvTex() {
     memcpy(oldMatrix,frame+0x30,sizeof oldMatrix);
     memcpy(oldView,env+0x38,sizeof oldView);
     const bool reference=useReferenceMaterials;
-    const bool calibrated=reference && visualStyle.Selected();
-    const int target=calibrated ? CReflectionBuffer::Resolution : mapSize;
-    Surface* source=nullptr;
-    if(calibrated) device->GetRenderTarget(0,&source);
     reflecting=true;
     Call(0x3aeed2,cam);
-    const bool copied=source && buffer.CopyFrame(device,source);
-    Release(source);
     Call(0x3ab87c,env,cam+0x38);
     Call(0x3ab1ec,frame,matrix,0);
     BYTE clear[]={Read<BYTE>(0x252e4bc),Read<BYTE>(0x252e4c0),Read<BYTE>(0x252e4c4),255};
@@ -389,12 +417,11 @@ void CRenderer::RenderEnvTex() {
     Call(0x3af931,env);
     BYTE previous=game[0x1b5f7ec];
     game[0x1b5f7ec]=1;
-    redirected=reference && (copied || target!=size) &&
-        buffer.BeginUpdate(device,target,D3DCOLOR_XRGB(clear[0],clear[1],clear[2]),copied);
-    if(redirected) size=target;
-    const bool fromFrame=copied && redirected;
-    if(!fromFrame) RenderReflectionScene(size,reference);
-    DrawEnvMapCoronas(matrix[8],matrix[9],reference && !calibrated ? 128 : size,calibrated);
+    redirected=reference && mapSize!=size &&
+        buffer.BeginUpdate(device,mapSize,D3DCOLOR_XRGB(clear[0],clear[1],clear[2]));
+    if(redirected) size=mapSize;
+    RenderReflectionScene(size,reference);
+    DrawEnvMapCoronas(matrix[8],matrix[9],reference ? 128 : size);
     if(redirected) buffer.EndUpdate(device);
     game[0x1b5f7ec]=previous;
     Call(0x3aeed2,env);
@@ -403,12 +430,16 @@ void CRenderer::RenderEnvTex() {
     Call(0x3af931,cam);
     reflecting=false;
     valid=true;
+    ReportEnvironment(size,false);
+}
+void CRenderer::ReportEnvironment(int size,bool fromFrame) {
     ++maps;
     if(maps==1 || maps==60 || maps==300 || maps==900)
         Log("Environment %d maps=%u world=%u vehicles=%u reflections=%u MatFX=%u source=%s",
             size,maps,buildings,cars,reflections,matFX,fromFrame ? "frame" : "camera");
 }
 void RenderScene() {
+    pipeline.BeginScene();
     if(Transparency::Active())
         interiors.Render(reinterpret_cast<BYTE**>(game+0x24f9540),Read<int>(0x24f953c),
                          []{ Call(0x3ab75f); });

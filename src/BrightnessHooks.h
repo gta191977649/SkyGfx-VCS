@@ -37,14 +37,14 @@ void SetLightsWithTimeOfDayColour() {
 }
 bool DrawFade() {
     if(Read<BYTE>(FadeAlpha)) return true;
-    return visualStyle.Selected() ? !Read<BYTE>(0x19b5f34) && brightness.Value()<256
+    return visualStyle.Selected() ? !IsMenuActive() && brightness.Value()<256
                                   : Read<int>(Preference)<256;
 }
 void DrawFadeRectangle(BYTE* frame) {
     auto rect=frame+0x48;
     auto& colour=Field<CBrightness::Colour>(frame,0x24);
     Call(0x3a3ba4,game+0x19a5f80,rect);
-    if(visualStyle.Selected() && !Read<BYTE>(0x19b5f34)) {
+    if(visualStyle.Selected() && !IsMenuActive()) {
         const auto fade=Read<CBrightness::Colour>(FadeAlpha+1);
         colour=CBrightness::Fade(brightness.Value(),{fade.r,fade.g,fade.b,Read<BYTE>(FadeAlpha)},
                                  Read<BYTE>(0x19a5ffd)!=0);

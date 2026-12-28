@@ -1,16 +1,22 @@
 # SkyGfx VCS
 
+**PS2 Color Correction** simulates the colours of a PS2 connected to a CRT TV over an analogue cable. Bright sunlight looks softer, and pink sunsets and neon signs look richer.
+
+Turn it on in **Options → Graphics Setup → PS2 Color Correction**. It starts **OFF**, works with every visual style and leaves menus unchanged.
+
 [![Morning sun through palms, pink sunset bloom and neon at night. From left to right, stock Anniversary PS2, SKYGFX-PS2 with Trails, the same frame with PS2 Color Correction, and PCSX2 with Trails.](screenshots/ps2-comparison.png)](https://raw.githubusercontent.com/gta191977649/SkyGfx-VCS/main/screenshots/ps2-comparison-full.png)
 
 **Original PS2 style** · **SKYGFX-PS2 + Trails** · **SKYGFX-PS2 + Trails + PS2 Color Correction** · **PCSX2 + Trails**
 
-The third column previews **PS2 Color Correction** in a development build. The two middle columns use the same frame with `RadiosityMode=GS`. [View at full resolution (7680 × 3552)](https://raw.githubusercontent.com/gta191977649/SkyGfx-VCS/main/screenshots/ps2-comparison-full.png).
+Compare the middle two columns. They show the same frame with correction **OFF** (left) and **ON** (right). [View at full resolution (7680 × 3552)](https://raw.githubusercontent.com/gta191977649/SkyGfx-VCS/main/screenshots/ps2-comparison-full.png).
 
 PS2-style rendering for **GTA Vice City Stories 20th Anniversary Edition** on Windows x64.
 
-**[Download v0.11.1](https://github.com/gta191977649/SkyGfx-VCS/releases/tag/v0.11.1)** · [Installation](#how-to-install) · [All changes](docs/Release-0.11.1.md)
+**[Download v0.12.0](https://github.com/gta191977649/SkyGfx-VCS/releases/tag/v0.12.0)** · [Installation](#how-to-install) · [All changes](docs/Release-0.12.0.md)
 
 In **Options → Graphics Setup**, choose **Visual Style → SKYGFX-PS2** and set **Trails → ON**.
+
+This update also reduces [vehicle reflection flicker](docs/MaterialAudit.md#opening-military-truck), especially on the military truck in the opening scene.
 
 ## Screenshots
 
@@ -62,12 +68,14 @@ Compare the sunlit wall and pavement on the right. Both captures use the same ca
 
 For **GTA Vice City Stories 20th Anniversary Edition x64** (original and fast_fix2).
 
-The [optional Fast Fix 2 update](https://github.com/gta191977649/SkyGfx-VCS/releases/download/v0.11.1/x64_fast_fix2.zip) includes the game executable and replaces the audio loader. If you choose to install it, follow the [backup and installation order](docs/Release-0.11.1.md#optional-game-update) first.
+Windows Defender flagged the Fast Fix 2 executable. The optional game update is omitted from this release. You can use the original x64 game.
 
 1. Close the game. Extract **one** package next to `gta_vcs.exe`.
-   - **[Full](https://github.com/gta191977649/SkyGfx-VCS/releases/download/v0.11.1/SkyGfx-VCS-v0.11.1-Full-x64.zip)** for a fresh install. Back up `libmpg123-0.dll` first.
-   - **[Plugin](https://github.com/gta191977649/SkyGfx-VCS/releases/download/v0.11.1/SkyGfx-VCS-v0.11.1-Plugin-x64.zip)** if you already use [gtavcs20-plugin-loader](https://github.com/0xcds4r/gtavcs20-plugin-loader/releases/tag/v0.5.16) API v2.
+   - **[Full](https://github.com/gta191977649/SkyGfx-VCS/releases/download/v0.12.0/SkyGfx-VCS-v0.12.0-Full-x64.zip)** for a fresh install. Back up `libmpg123-0.dll` first.
+   - **[Plugin](https://github.com/gta191977649/SkyGfx-VCS/releases/download/v0.12.0/SkyGfx-VCS-v0.12.0-Plugin-x64.zip)** if you already use [gtavcs20-plugin-loader](https://github.com/0xcds4r/gtavcs20-plugin-loader/releases/tag/v0.5.16) API v2.
 2. Open **Options → Graphics Setup**. Set **Visual Style** to **SKYGFX-PS2** and **Trails** to **ON**.
+
+[**PS2 Color Correction**](docs/DisplayColour.md) applies to gameplay and the HUD, even with Trails off. Use the switch below **Trails** or set `YCbCrCorrection=1` in `plugins/SkyGfx.cfg`.
 
 Press **F9** to toggle Trails. Settings are saved in `plugins/SkyGfx.cfg`.
 

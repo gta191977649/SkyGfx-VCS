@@ -1,4 +1,4 @@
-SkyGfx v0.11.1 for GTA Vice City Stories 20th Anniversary Edition
+SkyGfx v0.12.0 for GTA Vice City Stories 20th Anniversary Edition
 Windows x64 | Direct3D 9 | Original and fast_fix2
 Author: nurupo
 Contact: episodes27@gmail.com
@@ -23,6 +23,9 @@ How to install
    Visual Style: SKYGFX-PS2
    Trails: ON
 
+   Optional: Turn on PS2 Color Correction below Trails to soften bright
+   whites and deepen sunset and neon colours. It defaults to OFF.
+
    Press F9 to toggle Trails without changing Visual Style.
 
 Settings and troubleshooting
@@ -33,16 +36,18 @@ closed. Enabled controls the patch. Trails controls smear and history.
 Windowed=2 follows the game's preference. Use 1 for windowed or 0 for
 fullscreen.
 
-SKYGFX-PS2 keeps clouds, rain, tree transparency, water, building lighting
-and display colour correction active with Trails off. Turn Trails on
+SKYGFX-PS2 keeps clouds, rain, tree transparency, water and building
+lighting active with Trails off. Turn Trails on
 for the full post-processing effects. TreeDualPass=1 reduces fringes
 between leaves. Set it to 0 for the single-pass PS2 alpha test.
 No additional textures or particle profile are required.
+PS2 Color Correction in Graphics Setup defaults to OFF on every visual style.
+It applies 16-235 luma and 1.23x chroma to gameplay and the HUD with Trails on or off. Menus keep their original colours.
 The brightness slider adjusts gameplay without changing menu brightness.
 The original PSP, PS2 and PC styles remain available.
 
 Optional settings in [SkyGfx] (defaults apply to missing keys)
-YCbCrCorrectio=1
+YCbCrCorrection=0
 RadiosityMode=SkyGfx
 MaterialPipeline=VCSPC
 EnvMapSize=256
@@ -68,7 +73,7 @@ History uses a fixed 32/255 contribution per PS2 frame by default.
 Native Motion Blur suppresses the extra history pass.
 
 Check plugins\loader.log for VCSPLUGIN_Init and plugins\SkyGfx.log for
-"SkyGfx 0.11.1 x64. Graphics patch ready". An unknown game build or
+"SkyGfx 0.12.0 x64. Graphics patch ready". An unknown game build or
 unexpected instructions will disable the patch. A game update can overwrite
 the loader. Check both audio DLLs again after updating the game.
 

@@ -25,12 +25,15 @@ Vehicle brightness can differ from VCSPC, particularly in fog.
 * Both material pipelines premultiply the fogged RGB of untextured translucent
   vehicle materials when the host uses ONE and INVSRCALPHA. This fixes
   overexposed windows while preserving the original alpha.
-* EnvMapPass runs after the base meshes of an atomic. It accepts MatFX ENVMAP
-  and uses half the floating-point material coefficient, or full strength
-  for chrome cars. In SKYGFX-PS2 the ordinary coefficient uses the GS FIX
-  conversion, and the renderer copies the scene to a 128×128 texture before
-  drawing the wrapped highlights. Other styles keep the reflection camera
-  with sky, horizon, buildings and four additive coronas.
+* With VCSPC materials and SKYGFX-PS2, the renderer copies the scene to a
+  128×128 map before the first pedestrian or vehicle draw. The vehicle shader uses normalized
+  world normals and a level camera basis. It blends the reflection into
+  paint by the material's GS FIX weight before applying fog. Glass and
+  fading meshes retain their base alpha. A failed copy skips the reflection.
+* Other VCSPC styles run EnvMapPass after the base meshes of an atomic.
+  This uses half the floating-point MatFX coefficient or full strength for
+  chrome cars. The reflection camera includes sky, horizon, buildings and
+  four additive coronas.
   EnvMapSize defaults to 256 for that camera. The private target
   and depth buffer are released on reset. Allocation failure keeps the native
   resolution. The host owns mesh visibility and alpha grouping. The no-reflection mask

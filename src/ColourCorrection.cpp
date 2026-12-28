@@ -41,9 +41,7 @@ bool CColourCorrection::DrawFinalEffects(Device* d,Output output) {
                     D3DRS_SCISSORTESTENABLE,D3DRS_STENCILENABLE,D3DRS_FOGENABLE,D3DRS_SRGBWRITEENABLE,
                     D3DRS_LIGHTING,D3DRS_CLIPPLANEENABLE,D3DRS_DITHERENABLE})
         if(FAILED(d->SetRenderState(state,0))) return false;
-    const float range[4]={output==Output::StudioRange ? 1.f : 0.f,0,0,0};
-    if(FAILED(d->SetPixelShaderConstantF(0,range,1)) ||
-       FAILED(d->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE)) ||
+    if(FAILED(d->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE)) ||
        FAILED(d->SetRenderState(D3DRS_FILLMODE,D3DFILL_SOLID)) ||
        FAILED(d->SetRenderState(D3DRS_COLORWRITEENABLE,7)) ||
        FAILED(d->SetSamplerState(0,D3DSAMP_SRGBTEXTURE,FALSE)) ||

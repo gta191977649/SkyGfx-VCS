@@ -2,7 +2,7 @@
 
 Select **SKYGFX-PS2** and open Display > Brightness. The plugin stores the selection in the SkyGfx.cfg key `Brightness`. A missing value starts at 288. Moving the slider changes the console setting independently of Trails. Switching to a stock style exposes the anniversary setting again. The renderer uses no game save. The anniversary menu keeps its twelve drawn segments and shows the fraction of the eight console intervals.
 
-The brightness slider affects gameplay only. Menus keep their native brightness at every slider position. The optional full-range display correction still runs on the final frame.
+The brightness slider affects gameplay only. Menus keep their native brightness at every slider position. The independent [PS2 Color Correction](DisplayColour.md) option also bypasses the frontend.
 
 ## Measurements
 
