@@ -14,4 +14,4 @@ Compare the middle two columns. They show the same frame with correction **OFF**
 
 **Install** · Choose **Full** for a fresh install or **Plugin** if you already have the API v2 loader. Extract one ZIP next to `gta_vcs.exe`.
 
-Windows Defender flagged the Fast Fix 2 executable, so this release omits that optional download. The original x64 game works with both packages.
+**Fast Fix 2 (32-bit only)** · `x86_fast_fix2.zip` is a separate game update. It cannot run SkyGfx. **Do not install it over the 64-bit game.** Windows Defender flagged the 64-bit update, so it is excluded.

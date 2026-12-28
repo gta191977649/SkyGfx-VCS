@@ -68,7 +68,7 @@ Compare the sunlit wall and pavement on the right. Both captures use the same ca
 
 For **GTA Vice City Stories 20th Anniversary Edition x64** (original and fast_fix2).
 
-Windows Defender flagged the Fast Fix 2 executable. The optional game update is omitted from this release. You can use the original x64 game.
+**Fast Fix 2 (32-bit only)** · `x86_fast_fix2.zip` is a separate game update. It cannot run SkyGfx. **Do not install it over the 64-bit game.** Windows Defender flagged the 64-bit update, so it is excluded.
 
 1. Close the game. Extract **one** package next to `gta_vcs.exe`.
    - **[Full](https://github.com/gta191977649/SkyGfx-VCS/releases/download/v0.12.0/SkyGfx-VCS-v0.12.0-Full-x64.zip)** for a fresh install. Back up `libmpg123-0.dll` first.
