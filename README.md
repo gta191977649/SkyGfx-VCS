@@ -1,5 +1,11 @@
 # SkyGfx VCS
 
+[![Morning sun through palms, pink sunset bloom and neon at night. From left to right, stock Anniversary PS2, SKYGFX-PS2 with Trails, the same frame with PS2 Color Correction, and PCSX2 with Trails.](screenshots/ps2-comparison.png)](https://raw.githubusercontent.com/gta191977649/SkyGfx-VCS/main/screenshots/ps2-comparison-full.png)
+
+**Original PS2 style** · **SKYGFX-PS2 + Trails** · **SKYGFX-PS2 + Trails + PS2 Color Correction** · **PCSX2 + Trails**
+
+The third column previews **PS2 Color Correction** in a development build. The two middle columns use the same frame with `RadiosityMode=GS`. [View at full resolution (7680 × 3552)](https://raw.githubusercontent.com/gta191977649/SkyGfx-VCS/main/screenshots/ps2-comparison-full.png).
+
 PS2-style rendering for **GTA Vice City Stories 20th Anniversary Edition** on Windows x64.
 
 **[Download v0.11.1](https://github.com/gta191977649/SkyGfx-VCS/releases/tag/v0.11.1)** · [Installation](#how-to-install) · [All changes](docs/Release-0.11.1.md)
@@ -33,13 +39,7 @@ Both columns use **SKYGFX-PS2**, **Trails ON**, `RadiosityMode=GS` and the origi
 
 The fire captures show the same stage of the impact. Camera shake and individual flames vary between runs. No optional particle profile or replacement TXD was used.
 
-### PCSX2 and Anniversary Edition
-
-[![PCSX2, SKYGFX-PS2 with Trails on, and stock PS2 style at 08:23, 19:30 and 21:00](screenshots/ps2-comparison.png)](screenshots/ps2-comparison.png)
-
-Left to right — **PCSX2**, **SKYGFX-PS2 + Trails ON**, **20th Anniversary PS2**. This earlier comparison uses optional Fort Baxter light colours in the middle column. The downloads omit these local colours.
-
-**Escobar International Airport · 07:06 · Weather ID 4**
+### Escobar International Airport · 07:06 · Weather ID 4
 
 Compare the sunlit wall and pavement on the right. Both captures use the same camera and each style’s default brightness.
 
